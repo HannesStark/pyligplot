@@ -725,3 +725,33 @@ def test_portrait_brackets_narrow_legend_ps_sanitization_empty_interface_and_sta
         st_3tmn = load_structure(REF_PDBS / "3TMN.cif.gz")
         sel_val = select_ligand_residues(st_3tmn, ligand="VAL")
         assert [r.res_id for r in sel_val] == [317, 318]
+
+
+def test_camelid_vhh_disordered_fr4_wyrq_detection(tmp_path: Path) -> None:
+    # Real camelid VHH sequence (7C8W-like) with WYRQ FR2 + disordered WG at FR4 start (QGTQVTVSAG)
+    vhh_seq = (
+        "QVQLVESGGGLVQAGGSLRLSCAASGFPVEVWRMEWYRQAPGKEREGVAAIESYGHGTRYADSVKGRFTISRDNAKNTVYLQMNSLKPEDTAVYYCNVKDDGQLAYHYDYQGTQVTVSAG"
+    )
+    aa1_to_3 = {
+        "A": "ALA", "R": "ARG", "N": "ASN", "D": "ASP", "C": "CYS",
+        "Q": "GLN", "E": "GLU", "G": "GLY", "H": "HIS", "I": "ILE",
+        "L": "LEU", "K": "LYS", "M": "MET", "F": "PHE", "P": "PRO",
+        "S": "SER", "T": "THR", "W": "TRP", "Y": "TYR", "V": "VAL",
+    }
+    lines = []
+    aid = 1
+    for i, ch in enumerate(vhh_seq, start=1):
+        rn = aa1_to_3[ch]
+        x = i * 3.8
+        lines.append(f"ATOM  {aid:5d}  N   {rn} A{i:4d}    {x:8.3f}   0.000   0.000  1.00 20.00           N")
+        aid += 1
+        lines.append(f"ATOM  {aid:5d}  CA  {rn} A{i:4d}    {x+1.4:8.3f}   0.000   0.000  1.00 20.00           C")
+        aid += 1
+        lines.append(f"ATOM  {aid:5d}  C   {rn} A{i:4d}    {x+2.0:8.3f}   1.400   0.000  1.00 20.00           C")
+        aid += 1
+    pdb = _write_synthetic_pdb(tmp_path, "vhh_disordered_fr4.pdb", lines)
+    st = load_structure(pdb)
+    ann = annotate_antibody_chain(st, "A", scheme="kabat")
+    assert ann is not None
+    assert ann.chain_type == "VHH"
+    assert {"H1", "H2", "H3", "FR"}.issubset(set(ann.residue_to_loop.values()))

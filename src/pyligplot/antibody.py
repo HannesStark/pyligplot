@@ -33,11 +33,14 @@ _PRENUM_RANGES: dict[CDRScheme, dict[str, list[tuple[CDRLoop, int, int]]]] = {
     },
 }
 
-# Conserved FR3 start motifs right after Kabat H2 / L2
+# Conserved FR3 / FR2 / FR4 motifs for sequence-based CDR assignment
 _FR3_HEAVY_RE = re.compile(r"[RKQ][FVLIAM][TSNA][ILVMF][STNRDKAV]")
 _FR3_LIGHT_RE = re.compile(r"[GS][VILMF][PA][DNSAE][RKH]")
 _FR2_HEAVY_LEW_RE = re.compile(r"[LVIMQ][EGQR][WFYLV]")
 _FR2_LIGHT_LIY_RE = re.compile(r"[ILVM][ILVM][IYFH]")
+# Downstream FR4 anchors when conserved W118/F118+G119 is disordered or mutated (e.g. camelid VHH QGTQVTVS)
+_FR4_HEAVY_TAIL_RE = re.compile(r"[QRKESG][G][TS][LMVIQTA][VLIM]TV[SA]")
+_FR4_LIGHT_TAIL_RE = re.compile(r"[QRKESG][G][TS][KRQ][LVIM][EDTV][ILV][KR]")
 
 
 @dataclass(frozen=True)
@@ -102,33 +105,34 @@ def _score_v_domain_candidate(
 ) -> _VDomainHit | None:
     """Score a candidate immunoglobulin V-domain quadruple (Cys23, Trp41, Cys104, W/FGxG)."""
     n = len(seq)
-    if not cys1_estimated and not (8 <= w - c1 <= 26):
+    if not cys1_estimated and not (5 <= w - c1 <= 26):
         return None
-    if not (38 <= c2 - w <= 68):
+    if not (30 <= c2 - w <= 68):
         return None
-    if not (3 <= j - c2 <= 50):
+    if not (2 <= j - c2 <= 50):
         return None
     if j + 3 >= n:
         return None
 
     fr4_seg = seq[j : j + 4]
-    if fr4_seg[1] != "G" or fr4_seg[3] not in ("G", "A", "S"):
-        return None
-
     h_fr4_ctx, l_fr4_ctx = _score_fr4_context(seq, j)
 
     heavy_score = 0.0
     light_score = 0.0
     vhh_hint = False
 
-    if fr4_seg[0] == "W":
+    if fr4_seg[0] == "W" and fr4_seg[1] == "G" and fr4_seg[3] in ("G", "A", "S"):
         heavy_score += 5.0
-    elif fr4_seg[0] == "F":
+    elif fr4_seg[0] == "F" and fr4_seg[1] == "G" and fr4_seg[3] in ("G", "A", "S"):
         light_score += 5.0
-    elif fr4_seg[0] in ("L", "V", "Y", "I", "H") and fr4_seg[3] == "G" and max(h_fr4_ctx, l_fr4_ctx) >= 4.0:
+    elif fr4_seg[1] == "G" and fr4_seg[3] == "G" and fr4_seg[0] in ("L", "V", "Y", "I", "H") and max(h_fr4_ctx, l_fr4_ctx) >= 4.0:
         # Handle engineered/mutated FR4 starts like 1X9Q scFv (LGQGTLVTVS)
         heavy_score += 1.8 if h_fr4_ctx >= l_fr4_ctx else 0.5
         light_score += 1.8 if l_fr4_ctx > h_fr4_ctx else 0.5
+    elif fr4_seg[3] == "G" and max(h_fr4_ctx, l_fr4_ctx) >= 6.0:
+        # Handle disordered/missing W118/G119 at CDR-H3/FR4 boundary (e.g. camelid VHH ...QGTQVTVS / ...GQGTQVTVS)
+        heavy_score += 1.2 if h_fr4_ctx >= l_fr4_ctx else 0.3
+        light_score += 1.2 if l_fr4_ctx > h_fr4_ctx else 0.3
     else:
         return None
 
@@ -150,17 +154,19 @@ def _score_v_domain_candidate(
         if c1 >= 2 and seq[c1 - 2 : c1] in ("IT", "VT", "LT", "IS", "VS", "LS"):
             light_score += 1.0
 
-    # FR2 immediately following Trp41
+    # FR2 immediately following Trp41 (distinguish Heavy/VHH W[VIFYLM][RK]Q from Light W[YFLH][QKL][QK])
     fr2 = seq[w : min(n, w + 16)]
     if len(fr2) >= 4:
-        if fr2[1] in ("V", "I", "F", "L", "M", "A") and fr2[2] in ("R", "K", "Q", "H") and fr2[3] in ("Q", "K", "H", "R"):
+        if fr2[1] in ("V", "I", "F", "Y", "L", "M", "A") and fr2[2] in ("R", "K") and fr2[3] in ("Q", "K", "H", "R"):
             heavy_score += 4.5
-        if fr2[1] in ("Y", "F", "L", "H") and fr2[2] in ("Q", "K", "R", "L") and fr2[3] in ("Q", "K", "H", "R"):
+            if fr2[1] in ("F", "Y") and fr2[2] == "R":
+                vhh_hint = True
+        if fr2[1] in ("Y", "F", "L", "H") and fr2[2] in ("Q", "K", "L") and fr2[3] in ("Q", "K", "H", "R"):
             light_score += 4.5
     if any(m in fr2 for m in ("LEW", "MGW", "VGW", "LGW", "IEW", "VEW")):
         heavy_score += 3.5
-    if any(m in fr2 for m in ("ERE", "QRE", "KERE", "FER", "YER")):
-        heavy_score += 3.0
+    if any(m in fr2 for m in ("ERE", "QRE", "KERE", "EKE", "FER", "YER", "QRL")):
+        heavy_score += 4.5
         vhh_hint = True
     if any(m in fr2 for m in ("LLI", "KLL", "PKL", "PQA", "PGK", "PGQ", "VIY", "LIY", "IIY", "MIY")):
         light_score += 3.5
@@ -220,13 +226,20 @@ def _find_v_domains(seq: str) -> list[_VDomainHit]:
 
     cys_pos = [i for i, ch in enumerate(seq) if ch == "C"]
     trp_pos = [i for i, ch in enumerate(seq) if ch == "W"]
-    fr4_pos = [
+    fr4_set: set[int] = {
         i
         for i in range(n - 3)
         if seq[i] in ("W", "F", "L", "V", "Y", "I", "H")
         and seq[i + 1] == "G"
         and seq[i + 3] in ("G", "A", "S")
-    ]
+    }
+    # Also include strong downstream FR4 tails (e.g. QGTQVTVS) when W118/G119 is disordered in crystals
+    for pat in (_FR4_HEAVY_TAIL_RE, _FR4_LIGHT_TAIL_RE):
+        for m in pat.finditer(seq):
+            j_est = m.start() - 2
+            if j_est >= 0 and j_est + 3 < n:
+                fr4_set.add(j_est)
+    fr4_pos = sorted(fr4_set)
     if not trp_pos or not fr4_pos or not cys_pos:
         return []
 
@@ -234,13 +247,13 @@ def _find_v_domains(seq: str) -> list[_VDomainHit]:
     if len(cys_pos) >= 2:
         for c1 in cys_pos:
             for w in trp_pos:
-                if not (8 <= w - c1 <= 26):
+                if not (5 <= w - c1 <= 26):
                     continue
                 for c2 in cys_pos:
-                    if not (38 <= c2 - w <= 68):
+                    if not (30 <= c2 - w <= 68):
                         continue
                     for j in fr4_pos:
-                        if not (3 <= j - c2 <= 50):
+                        if not (2 <= j - c2 <= 50):
                             continue
                         h = _score_v_domain_candidate(seq, c1, w, c2, j, cys1_estimated=False)
                         if h is not None:
@@ -252,10 +265,10 @@ def _find_v_domains(seq: str) -> list[_VDomainHit]:
             if w > 30:
                 continue
             for c2 in cys_pos:
-                if not (38 <= c2 - w <= 68):
+                if not (30 <= c2 - w <= 68):
                     continue
                 for j in fr4_pos:
-                    if not (3 <= j - c2 <= 50):
+                    if not (2 <= j - c2 <= 50):
                         continue
                     h = _score_v_domain_candidate(seq, w - 14, w, c2, j, cys1_estimated=True)
                     if h is not None:

@@ -463,6 +463,21 @@ def _rotate_scene_portrait(scene: Scene2D) -> None:
                     box_h=lb.box_h,
                 )
             )
+        elif lb.role == "water_res":
+            # Keep water labels cleanly clear of their cyan water sphere after 90-deg rotation
+            rotated_labels.append(
+                TextLabel2D(
+                    rx - 0.15,
+                    ry + 0.34,
+                    text=lb.text,
+                    font_size=lb.font_size,
+                    role=lb.role,
+                    bold=lb.bold,
+                    align="center",
+                    box_w=w_est,
+                    box_h=lb.box_h,
+                )
+            )
         else:
             rotated_labels.append(
                 TextLabel2D(
@@ -958,7 +973,8 @@ def build_dimplot_scene(
             if any(tl.residue_a in top_row_sets[r_idx] for tl in w_top_links.get(w, []))
             and any(bl.residue_b in bot_row_sets[r_idx] for bl in w_bot_links.get(w, []))
         ]
-        used_water_xs: list[float] = []
+        # Order waters left-to-right by their linked partners' average X, then spread cleanly to avoid overlaps
+        water_targets: list[tuple[float, ResidueKey]] = []
         for wi_local, w_rk in enumerate(row_waters):
             linked_xs: list[float] = []
             for tl in w_top_links.get(w_rk, []):
@@ -967,25 +983,56 @@ def build_dimplot_scene(
             for bl in w_bot_links.get(w_rk, []):
                 if (r_idx, bl.atom_b) in row_atom_pos_2d:
                     linked_xs.append(float(row_atom_pos_2d[(r_idx, bl.atom_b)][0]))
-            wx = float(np.mean(linked_xs)) if linked_xs else (rx0 + 1.5 + wi_local * 1.4)
-            # Nudge horizontally if another water sits too close on this divider
-            while any(abs(wx - ux) < 0.95 for ux in used_water_xs):
-                wx += 0.95
-            used_water_xs.append(wx)
+            wx = float(np.mean(linked_xs)) if linked_xs else (rx0 + 1.5 + wi_local * 1.8)
+            water_targets.append((wx, w_rk))
+        water_targets.sort(key=lambda t: t[0])
+
+        # Enforce generous horizontal spacing so water spheres and labels never pile up on dense interfaces
+        placed_water_xs: list[float] = []
+        placed_water_label_boxes: list[tuple[float, float, float, float]] = []
+        min_w_sep = 1.65
+        for wi_local, (wx_pref, w_rk) in enumerate(water_targets):
+            wx = wx_pref
+            if placed_water_xs and wx < placed_water_xs[-1] + min_w_sep:
+                wx = placed_water_xs[-1] + min_w_sep
+            placed_water_xs.append(wx)
             wy = div_y
             w_idx = structure.heavy_indices([w_rk])
             if len(w_idx) > 0:
                 row_atom_pos_2d[(r_idx, int(w_idx[0]))] = np.array([wx, wy], dtype=float)
             scene.atoms.append(Atom2D(wx, wy, 0.26, "O", "HOH", role="water"))
+            w_lbl = w_rk.label()
+            bw = max(1.1, len(w_lbl) * 7.2 * 0.036)
+            bh = 0.44
+            # Alternate label above/below the divider and test clear offsets so water labels never collide
+            chosen_lx, chosen_ly = wx, wy + 0.50
+            candidates_w = [
+                (wx, wy + (0.50 if wi_local % 2 == 0 else -0.50)),
+                (wx, wy + (-0.50 if wi_local % 2 == 0 else 0.50)),
+                (wx, wy + 0.92),
+                (wx, wy - 0.92),
+                (wx + 0.65, wy + 0.50),
+                (wx - 0.65, wy - 0.50),
+            ]
+            for clx, cly in candidates_w:
+                x0, x1 = clx - bw * 0.5, clx + bw * 0.5
+                y0, y1 = cly - bh * 0.5, cly + bh * 0.5
+                hit = any(x0 < bx1 and x1 > bx0 and y0 < by1 and y1 > by0 for bx0, by0, bx1, by1 in placed_water_label_boxes)
+                if not hit:
+                    chosen_lx, chosen_ly = clx, cly
+                    break
+            placed_water_label_boxes.append((chosen_lx - bw * 0.5, chosen_ly - bh * 0.5, chosen_lx + bw * 0.5, chosen_ly + bh * 0.5))
             scene.labels.append(
                 TextLabel2D(
-                    wx + 0.42,
-                    wy + 0.30,
-                    w_rk.label(),
-                    font_size=7.4,
+                    chosen_lx,
+                    chosen_ly,
+                    w_lbl,
+                    font_size=7.2,
                     role="water_res",
                     bold=False,
-                    align="left",
+                    align="center",
+                    box_w=bw,
+                    box_h=bh,
                 )
             )
 

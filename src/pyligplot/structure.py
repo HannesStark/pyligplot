@@ -16,6 +16,7 @@ import biotite.structure.io.pdb as pdb_io
 import biotite.structure.io.pdbx as pdbx_io
 import numpy as np
 from rdkit import Chem
+from rdkit.rdBase import BlockLogs
 from scipy.spatial import cKDTree
 
 from pyligplot.models import BondRecord, LigandCandidate, ResidueKey
@@ -1871,26 +1872,28 @@ def build_rdkit_mol_for_residues(
             try:
                 from rdkit.Chem import AllChem
 
-                mol = AllChem.AssignBondOrdersFromTemplate(tmpl, mol)
+                with BlockLogs():
+                    mol = AllChem.AssignBondOrdersFromTemplate(tmpl, mol)
             except Exception as exc:
                 logger.debug("AssignBondOrdersFromTemplate failed for %s: %s", smiles, exc)
 
-    try:
-        Chem.SanitizeMol(mol)
-    except Exception:
+    with BlockLogs():
         try:
-            Chem.SanitizeMol(
-                mol,
-                sanitizeOps=Chem.SanitizeFlags.SANITIZE_ALL
-                ^ Chem.SanitizeFlags.SANITIZE_PROPERTIES
-                ^ Chem.SanitizeFlags.SANITIZE_KEKULIZE,
-            )
-            Chem.GetSymmSSSR(mol)
+            Chem.SanitizeMol(mol)
         except Exception:
             try:
-                mol.UpdatePropertyCache(strict=False)
+                Chem.SanitizeMol(
+                    mol,
+                    sanitizeOps=Chem.SanitizeFlags.SANITIZE_ALL
+                    ^ Chem.SanitizeFlags.SANITIZE_PROPERTIES
+                    ^ Chem.SanitizeFlags.SANITIZE_KEKULIZE,
+                )
                 Chem.GetSymmSSSR(mol)
             except Exception:
-                pass
+                try:
+                    mol.UpdatePropertyCache(strict=False)
+                    Chem.GetSymmSSSR(mol)
+                except Exception:
+                    pass
 
     return mol, rd_to_struct

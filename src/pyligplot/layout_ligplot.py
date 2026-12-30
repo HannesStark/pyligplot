@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 import numpy as np
 from rdkit import Chem
 from rdkit.Chem import rdDepictor
+from rdkit.rdBase import BlockLogs
 
 from pyligplot.models import (
     Atom2D,
@@ -271,7 +272,8 @@ def flatten_residues_2d(
             prev_cg = rdDepictor.GetPreferCoordGen()
             try:
                 rdDepictor.SetPreferCoordGen(True)
-                rdDepictor.Compute2DCoords(mol, clearConfs=True)
+                with BlockLogs():
+                    rdDepictor.Compute2DCoords(mol, clearConfs=True)
                 conf = mol.GetConformer()
                 raw = np.zeros((len(heavy_idx), 2), dtype=float)
                 for r_idx, s_idx in rd_to_struct.items():
@@ -283,10 +285,11 @@ def flatten_residues_2d(
                     if mol.GetNumBonds() > 0:
                         kmol = Chem.Mol(mol)
                         arom_flags = [rb.GetIsAromatic() for rb in mol.GetBonds()]
-                        try:
-                            Chem.Kekulize(kmol, clearAromaticFlags=True)
-                        except Exception:
-                            kmol = mol
+                        with BlockLogs():
+                            try:
+                                Chem.Kekulize(kmol, clearAromaticFlags=True)
+                            except Exception:
+                                kmol = mol
                         refreshed: list[tuple[int, int, int, str]] = []
                         seen_rb: set[tuple[int, int]] = set()
                         for b_idx, rb in enumerate(kmol.GetBonds()):
@@ -477,23 +480,24 @@ def _place_non_overlapping_label(
 
     Returns (x, y, box_w, box_h).
     """
-    box_w = max(1.0, len(text) * font_size * 0.036)
-    box_h = max(0.45, font_size * 0.070)
+    box_w = max(1.0, len(text) * font_size * 0.038)
+    box_h = max(0.50, font_size * 0.072)
     base_ang = math.atan2(preferred_dir[1], preferred_dir[0]) if np.linalg.norm(preferred_dir) > 1e-4 else 0.0
     ang_offsets = (
-        [0.0, 0.30, -0.30, 0.65, -0.65, 1.05, -1.05]
+        [0.0, 0.25, -0.25, 0.55, -0.55, 0.90, -0.90, 1.25, -1.25]
         if hemisphere_only
-        else [0.0, 0.35, -0.35, 0.75, -0.75, 1.2, -1.2, 1.7, -1.7, 2.3, -2.3, math.pi]
+        else [0.0, 0.30, -0.30, 0.65, -0.65, 1.05, -1.05, 1.50, -1.50, 2.0, -2.0, 2.55, -2.55, math.pi]
     )
+    all_radii = tuple(radii) + (2.85, 3.55, 4.30, 5.10)
 
-    best_xy = (float(anchor[0] + math.cos(base_ang) * radii[0]), float(anchor[1] + math.sin(base_ang) * radii[0]))
+    best_xy = (float(anchor[0] + math.cos(base_ang) * all_radii[0]), float(anchor[1] + math.sin(base_ang) * all_radii[0]))
     best_pen = float("inf")
 
-    for r_idx, rad in enumerate(radii):
+    for r_idx, rad in enumerate(all_radii):
         for d_ang in ang_offsets:
             ang = base_ang + d_ang
-            cx = float(anchor[0] + math.cos(ang) * (rad + 0.45 * box_w * abs(math.cos(ang))))
-            cy = float(anchor[1] + math.sin(ang) * (rad + 0.45 * box_h * abs(math.sin(ang))))
+            cx = float(anchor[0] + math.cos(ang) * (rad + 0.48 * box_w * abs(math.cos(ang))))
+            cy = float(anchor[1] + math.sin(ang) * (rad + 0.48 * box_h * abs(math.sin(ang))))
             x0, x1 = cx - box_w * 0.5, cx + box_w * 0.5
             y0, y1 = cy - box_h * 0.5, cy + box_h * 0.5
 
@@ -503,20 +507,20 @@ def _place_non_overlapping_label(
                 if x0 < bx1 and x1 > bx0 and y0 < by1 and y1 > by0:
                     ox = min(x1, bx1) - max(x0, bx0)
                     oy = min(y1, by1) - max(y0, by0)
-                    pen += 30.0 + 10.0 * ox * oy
+                    pen += 35.0 + 12.0 * ox * oy
             # Strongly forbid overlapping any atom sphere or hydrophobic arc
             for ox, oy, cr in occupied_circles:
                 px = float(np.clip(ox, x0, x1))
                 py = float(np.clip(oy, y0, y1))
                 dist = math.hypot(ox - px, oy - py)
-                if dist < cr + 0.16:
-                    pen += 45.0 * (cr + 0.16 - dist + 0.25)
+                if dist < cr + 0.22:
+                    pen += 55.0 * (cr + 0.22 - dist + 0.28)
             # Penalize sitting on top of a bond or H-bond line
             pt = np.array([cx, cy])
             for sa, sb in occupied_segments:
                 d_seg = _point_to_segment_dist(pt, sa, sb)
-                if d_seg < 0.38:
-                    pen += 12.0 * (0.38 - d_seg)
+                if d_seg < 0.36:
+                    pen += 8.0 * (0.36 - d_seg)
 
             if pen < best_pen:
                 best_pen = pen
@@ -888,8 +892,50 @@ def build_ligplot_scene(
                 break
 
     # Rigid-body collision resolution (ligand clearance + partner-partner clearance + tether pull)
-    for step in range(130):
+    # Phase 1 (step < 160): includes gentle tether and H-bond segment clearance for hydrophobic arcs.
+    # Phase 2 (step >= 160): strict hard separation guarantee so zero atom/arc overlaps survive.
+    for step in range(280):
         moved = False
+        polish = step >= 160
+
+        # Early/mid phase: repel hydrophobic arcs away from H-bond/salt-bridge/metal line segments FIRST
+        if not polish:
+            active_segs: list[tuple[np.ndarray, np.ndarray]] = []
+            for p_ex in partners:
+                if p_ex.kind in ("residue", "metal"):
+                    for rec in p_ex.linked_interactions:
+                        if rec.atom_a not in lig_struct_to_local:
+                            continue
+                        p_start = lig_pts[lig_struct_to_local[rec.atom_a]]
+                        if p_ex.kind == "residue" and p_ex.drawing is not None and rec.atom_b in p_ex.drawing.atom_indices:
+                            loc_b = p_ex.drawing.atom_indices.index(rec.atom_b)
+                            p_end = p_ex.drawing.world_coords()[loc_b]
+                        else:
+                            p_end = p_ex.pos
+                        active_segs.append((p_start, p_end))
+
+            for p in partners:
+                if p.kind != "hydrophobic":
+                    continue
+                seg_push = np.zeros(2, dtype=float)
+                for sa, sb in active_segs:
+                    ab = sb - sa
+                    denom = max(float(np.dot(ab, ab)), 1e-6)
+                    t = float(np.clip(np.dot(p.pos - sa, ab) / denom, 0.0, 1.0))
+                    closest = sa + t * ab
+                    diff = p.pos - closest
+                    d_seg = float(np.linalg.norm(diff))
+                    min_clear = 1.48
+                    if d_seg < min_clear:
+                        if d_seg < 1e-4:
+                            nrm = np.array([-ab[1], ab[0]]) / math.sqrt(denom)
+                        else:
+                            nrm = diff / d_seg
+                        seg_push += nrm * (min_clear - d_seg) * 0.48
+                if float(np.linalg.norm(seg_push)) > 1e-3:
+                    _shift_partner(p, np.clip(seg_push, -0.70, 0.70))
+                    moved = True
+
         body_cache = [_body_circles(p) for p in partners]
 
         # Push any partner overlapping ligand atoms outward
@@ -899,84 +945,54 @@ def build_ligplot_scene(
                 for lx, ly, lr in lig_circles:
                     dx, dy = cx - lx, cy - ly
                     dist = math.hypot(dx, dy)
-                    min_d = cr + lr + 0.55
+                    min_d = cr + lr + (0.35 if polish else 0.55)
                     if dist < min_d:
                         if dist < 1e-4:
                             ux, uy = math.cos(p.angle), math.sin(p.angle)
                         else:
                             ux, uy = dx / dist, dy / dist
-                        push += np.array([ux, uy]) * (min_d - dist) * 0.55
+                        push += np.array([ux, uy]) * (min_d - dist) * (0.65 if polish else 0.55)
             if float(np.linalg.norm(push)) > 1e-3:
-                _shift_partner(p, np.clip(push, -0.7, 0.7))
+                _shift_partner(p, np.clip(push, -1.1, 1.1))
                 moved = True
 
-        # Separate overlapping partner bodies
+        # Separate overlapping partner bodies (accumulates all colliding atom pairs so dense clusters resolve cleanly)
         body_cache = [_body_circles(p) for p in partners]
         for i in range(len(partners)):
             for j in range(i + 1, len(partners)):
+                total_vec = np.zeros(2, dtype=float)
                 max_ov = 0.0
-                sep_vec = np.zeros(2, dtype=float)
                 for cx1, cy1, r1 in body_cache[i]:
                     for cx2, cy2, r2 in body_cache[j]:
                         dx, dy = cx1 - cx2, cy1 - cy2
                         dist = math.hypot(dx, dy)
-                        min_d = r1 + r2 + 0.42
+                        min_d = r1 + r2 + (0.28 if polish else 0.42)
                         if dist < min_d:
                             ov = min_d - dist
                             if ov > max_ov:
                                 max_ov = ov
-                                if dist < 1e-4:
-                                    ang = (i * 1.7 + j * 2.3) % (2 * math.pi)
-                                    sep_vec = np.array([math.cos(ang), math.sin(ang)])
-                                else:
-                                    sep_vec = np.array([dx / dist, dy / dist])
+                            if dist < 1e-4:
+                                ang = (i * 1.7 + j * 2.3 + step * 0.13) % (2 * math.pi)
+                                total_vec += np.array([math.cos(ang), math.sin(ang)]) * ov
+                            else:
+                                total_vec += np.array([dx / dist, dy / dist]) * ov
                 if max_ov > 1e-3:
-                    shift = sep_vec * min(max_ov * 0.52, 0.65)
-                    # Let hydrophobic arcs yield slightly more than H-bonded residues
-                    wi = 0.65 if partners[i].kind == "hydrophobic" else 0.45
+                    vnorm = float(np.linalg.norm(total_vec))
+                    if vnorm < 1e-5:
+                        ang = (i * 1.7 + j * 2.3) % (2 * math.pi)
+                        sep_dir = np.array([math.cos(ang), math.sin(ang)])
+                    else:
+                        sep_dir = total_vec / vnorm
+                    shift = sep_dir * min(max_ov * (0.72 if polish else 0.58), 1.15)
+                    wi = 0.65 if partners[i].kind == "hydrophobic" else 0.50
+                    if partners[j].kind == "hydrophobic" and partners[i].kind != "hydrophobic":
+                        wi = 0.35
                     wj = 1.0 - wi
                     _shift_partner(partners[i], shift * wi)
                     _shift_partner(partners[j], -shift * wj)
                     moved = True
 
-        # Repel hydrophobic arcs away from H-bond/salt-bridge/metal line segments so lines never slice arcs
-        active_segs: list[tuple[np.ndarray, np.ndarray]] = []
-        for p_ex in partners:
-            if p_ex.kind in ("residue", "metal"):
-                for rec in p_ex.linked_interactions:
-                    if rec.atom_a not in lig_struct_to_local:
-                        continue
-                    p_start = lig_pts[lig_struct_to_local[rec.atom_a]]
-                    if p_ex.kind == "residue" and p_ex.drawing is not None and rec.atom_b in p_ex.drawing.atom_indices:
-                        loc_b = p_ex.drawing.atom_indices.index(rec.atom_b)
-                        p_end = p_ex.drawing.world_coords()[loc_b]
-                    else:
-                        p_end = p_ex.pos
-                    active_segs.append((p_start, p_end))
-
-        for p in partners:
-            if p.kind != "hydrophobic":
-                continue
-            seg_push = np.zeros(2, dtype=float)
-            for sa, sb in active_segs:
-                ab = sb - sa
-                denom = max(float(np.dot(ab, ab)), 1e-6)
-                t = float(np.clip(np.dot(p.pos - sa, ab) / denom, 0.0, 1.0))
-                closest = sa + t * ab
-                diff = p.pos - closest
-                d_seg = float(np.linalg.norm(diff))
-                min_clear = 1.48
-                if d_seg < min_clear:
-                    if d_seg < 1e-4:
-                        nrm = np.array([-ab[1], ab[0]]) / math.sqrt(denom)
-                    else:
-                        nrm = diff / d_seg
-                    seg_push += nrm * (min_clear - d_seg) * 0.55
-            if float(np.linalg.norm(seg_push)) > 1e-3:
-                _shift_partner(p, np.clip(seg_push, -0.75, 0.75))
-                moved = True
-
-        # Gentle elastic tether toward ideal radial distance from target ligand atoms during early iterations
+        # Gentle elastic tether toward ideal radial distance during early iterations only
         if step < 70:
             for p in partners:
                 if not p.target_ligand_atoms:
@@ -1201,6 +1217,15 @@ def build_ligplot_scene(
             occupied_circles.append((float(p.pos[0]), float(p.pos[1]), 0.38))
         elif p.kind == "hydrophobic":
             occupied_circles.append((float(p.pos[0]), float(p.pos[1]), 0.95))
+            # Also block the concave eyelash midpoint + spokes so labels never sit on the arc spokes
+            mid_rad = math.radians(p.arc_angle_deg)
+            occupied_circles.append(
+                (
+                    float(p.pos[0] + 0.85 * math.cos(mid_rad)),
+                    float(p.pos[1] + 0.85 * math.sin(mid_rad)),
+                    0.52,
+                )
+            )
 
     # Place hydrophobic arcs + non-overlapping residue labels
     for p in partners:
