@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+*.ps
+*.svg
+*.pdf
+*.png
+!docs/assets/*.png
+!docs/assets/*.svg

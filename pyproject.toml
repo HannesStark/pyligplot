@@ -1,0 +1,56 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "pyligplot"
+version = "0.1.0"
+description = "Permissive Python implementation of LigPlot+ (LIGPLOT, DIMPLOT, and Antibody 2D interaction diagrams) with PostScript, SVG, PDF, and PNG export."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+authors = [
+  { name = "Hannes Stark" },
+]
+keywords = [
+  "structural-biology",
+  "protein-ligand",
+  "protein-protein",
+  "antibody",
+  "ligplot",
+  "dimplot",
+  "bioinformatics",
+]
+dependencies = [
+  "biotite>=1.0",
+  "hydride>=1.2",
+  "matplotlib>=3.8",
+  "numpy>=1.26",
+  "rdkit>=2024.3",
+  "scipy>=1.12",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0",
+  "ruff>=0.9",
+]
+
+[project.scripts]
+pyligplot = "pyligplot.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/pyligplot"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["-q"]
+
+[tool.ruff]
+src = ["src", "tests"]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["E501"]
