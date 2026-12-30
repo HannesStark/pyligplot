@@ -95,15 +95,16 @@ def ligplot(
         ligand_file=ligand_file,
         compute_sasa=sasa,
     )
-    if ligand_file is not None and ligand is None and ligand_residues is None:
-        ligand = "LIG"
-    lig_res = select_ligand_residues(
-        st,
-        ligand=ligand,
-        chain=chain,
-        res_id=res_id,
-        ligand_residues=ligand_residues,
-    )
+    if ligand_file is not None and st.external_ligand_key is not None and ligand is None and res_id is None and ligand_residues is None:
+        lig_res = [st.external_ligand_key]
+    else:
+        lig_res = select_ligand_residues(
+            st,
+            ligand=ligand,
+            chain=chain,
+            res_id=res_id,
+            ligand_residues=ligand_residues,
+        )
     cs = detect_interactions(st, lig_res, side_b_residues=None, mode="ligplot", smiles=smiles, params=params)
     scene = build_ligplot_scene(
         st,

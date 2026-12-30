@@ -8,12 +8,11 @@ from html import escape as xml_escape
 from pathlib import Path
 from typing import Literal
 
-import matplotlib
 import numpy as np
-
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-from matplotlib.patches import Arc, Circle, FancyBboxPatch
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.backends.backend_pdf import FigureCanvasPdf
+from matplotlib.figure import Figure
+from matplotlib.patches import Circle
 
 from pyligplot.models import Bond2D, ContactSummary, Scene2D
 
@@ -253,6 +252,30 @@ def _atom_color(element: str, role: str, th: Theme) -> str:
     return th.element_colors.get(element.upper(), th.element_colors["METAL"])
 
 
+def _legend_items(scene: Scene2D, th: Theme) -> list[tuple[str, str, str]]:
+    """Return consistent legend entries shared across SVG, PostScript, and Matplotlib."""
+    items: list[tuple[str, str, str]] = []
+    if scene.mode == "ligplot":
+        items.append(("bond", th.ligand_bond, "Ligand bond"))
+        items.append(("bond", th.nonligand_bond, "Non-ligand bond"))
+    else:
+        items.append(("bond", th.domain1_bond, "Domain 1 / Antigen"))
+        items.append(("bond", th.domain2_bond, "Domain 2 / Antibody"))
+    items.append(("hbond", th.hbond, "Hydrogen bond (A)"))
+    if scene.metrics.n_salt_bridges > 0:
+        items.append(("hbond", th.salt_bridge, "Salt bridge"))
+    if scene.metrics.n_metal_bonds > 0:
+        items.append(("metal", th.metal_bond, "Metal coordination"))
+    if scene.metrics.n_covalent_bonds > 0:
+        items.append(("bond", th.covalent_bond, "Covalent link"))
+    if scene.metrics.n_disulfide_bonds > 0:
+        items.append(("hbond", th.disulfide_bond, "Disulfide bridge"))
+    items.append(("arc", th.hydrophobic_arc, "Hydrophobic contact"))
+    if scene.show_sasa_legend:
+        items.append(("sasa", th.sasa_color, "Solvent accessibility"))
+    return items
+
+
 def _bond_parallel_segments(b: Bond2D) -> list[tuple[float, float, float, float, float]]:
     """Expand a single, double, or triple bond into drawable line segments (x1, y1, x2, y2, width_scale)."""
     dx = b.x2 - b.x1
@@ -304,13 +327,8 @@ def _spoked_arc_geometry(
     n_spokes: int,
     spoke_length: float,
 ) -> tuple[list[tuple[float, float]], list[tuple[float, float, float, float]]]:
-    """Compute polyline points along a hydrophobic eyelash arc and its radiating spoke lines.
-
-    Matches LigPlot+: the arc is concave toward `angle_deg` (facing the contacted ligand atoms),
-    with spokes pointing outward along `angle_deg` toward the contacted atoms.
-    """
+    """Compute polyline points along a hydrophobic eyelash arc and its radiating spoke lines."""
     half = span_deg * 0.5
-    # Center the arc curve so its midpoint sits toward `angle_deg` from (cx, cy)
     start = angle_deg - half
     end = angle_deg + half
     n_pts = 28
@@ -445,7 +463,6 @@ def render_svg(scene: Scene2D, *, theme: ThemeName | Theme = "modern", scale: fl
     # 6. Atom spheres, hydrophobic rim spokes, and atom name labels
     lines.append('  <g id="atoms">')
     for at in scene.atoms:
-        # Rim hydrophobic ticks first (behind atom sphere edge)
         for ang in at.hydrophobic_angles:
             for x0, y0, x1, y1 in _atom_rim_spokes(at.x, at.y, at.radius, ang):
                 lines.append(
@@ -458,7 +475,6 @@ def render_svg(scene: Scene2D, *, theme: ThemeName | Theme = "modern", scale: fl
             f'    <circle cx="{sx(at.x):.2f}" cy="{sy(at.y):.2f}" r="{r_px:.2f}" '
             f'fill="{col}" stroke="#111111" stroke-width="0.9"/>'
         )
-        # Subtle specular highlight matching LigPlot+ spheres
         lines.append(
             f'    <circle cx="{sx(at.x) - r_px * 0.28:.2f}" cy="{sy(at.y) - r_px * 0.28:.2f}" '
             f'r="{max(1.2, r_px * 0.22):.2f}" fill="#FFFFFF" fill-opacity="0.35"/>'
@@ -477,7 +493,7 @@ def render_svg(scene: Scene2D, *, theme: ThemeName | Theme = "modern", scale: fl
         for br in scene.cdr_brackets:
             col = th.cdr_colors.get(br.loop, "#334155")
             if br.orientation == "horizontal":
-                x1p, x2p, yp = sx(br.x1), sx(br.x2), sy(br.y)
+                x1p, x2p, yp = sx(br.x1), sx(br.x2), sy(br.y1)
                 lines.append(
                     f'    <path d="M {x1p:.2f},{yp - 6:.2f} L {x1p:.2f},{yp:.2f} L {x2p:.2f},{yp:.2f} L {x2p:.2f},{yp - 6:.2f}" '
                     f'fill="none" stroke="{col}" stroke-width="1.6"/>'
@@ -487,13 +503,14 @@ def render_svg(scene: Scene2D, *, theme: ThemeName | Theme = "modern", scale: fl
                     f'font-family="{th.font_svg}" font-size="11.5" font-weight="700" fill="{col}">{xml_escape(br.label)}</text>'
                 )
             else:
-                xp, y1p, y2p = sx(br.x1), sy(br.y), sy(br.x2)
+                # Vertical portrait bracket: ticks point LEFT toward Antibody residues, text sits to the RIGHT
+                xp, y1p, y2p = sx(br.x1), sy(br.y1), sy(br.y2)
                 lines.append(
-                    f'    <path d="M {xp + 6:.2f},{y1p:.2f} L {xp:.2f},{y1p:.2f} L {xp:.2f},{y2p:.2f} L {xp + 6:.2f},{y2p:.2f}" '
+                    f'    <path d="M {xp - 6:.2f},{y1p:.2f} L {xp:.2f},{y1p:.2f} L {xp:.2f},{y2p:.2f} L {xp - 6:.2f},{y2p:.2f}" '
                     f'fill="none" stroke="{col}" stroke-width="1.6"/>'
                 )
                 lines.append(
-                    f'    <text x="{xp - 10:.2f}" y="{0.5 * (y1p + y2p):.2f}" text-anchor="end" '
+                    f'    <text x="{xp + 8:.2f}" y="{0.5 * (y1p + y2p) + 3.5:.2f}" text-anchor="start" '
                     f'font-family="{th.font_svg}" font-size="11.0" font-weight="700" fill="{col}">{xml_escape(br.label)}</text>'
                 )
         lines.append("  </g>")
@@ -510,46 +527,31 @@ def render_svg(scene: Scene2D, *, theme: ThemeName | Theme = "modern", scale: fl
             f'font-family="{th.font_svg}" font-size="{fs:.1f}" font-weight="{fw}" fill="{col}">{xml_escape(lb.text)}</text>'
         )
     if scene.title:
+        title_clean = " ".join(scene.title.splitlines())
         lines.append(
             f'    <text x="{w_px * 0.5:.2f}" y="{22.0:.2f}" text-anchor="middle" '
-            f'font-family="{th.font_svg}" font-size="14.5" font-weight="700" fill="{th.title_text}">{xml_escape(scene.title)}</text>'
+            f'font-family="{th.font_svg}" font-size="14.5" font-weight="700" fill="{th.title_text}">{xml_escape(title_clean)}</text>'
         )
     lines.append("  </g>")
 
-    # 9. Symbol legend / key (matching LigPlot+ key.gif)
+    # 9. Symbol legend / key (wraps dynamically within w_px with zero clipping)
     if scene.show_legend:
-        ly_base = h_px - 54.0
+        items = _legend_items(scene, th)
+        cols = max(1, min(len(items), int((w_px - 36.0) // (4.6 * scale))))
+        n_rows_leg = max(1, math.ceil(len(items) / cols))
+        row_step = 24.0
+        ly_base = h_px - (n_rows_leg * row_step + 14.0)
+        col_w = (w_px - 36.0) / cols
+
         lines.append('  <g id="legend">')
         lines.append(
             f'    <line x1="18" y1="{ly_base - 14:.1f}" x2="{w_px - 18:.1f}" y2="{ly_base - 14:.1f}" '
             f'stroke="#CBD5E1" stroke-width="1.0"/>'
         )
-        items: list[tuple[str, str, str]] = []
-        if scene.mode == "ligplot":
-            items.append(("bond", th.ligand_bond, "Ligand bond"))
-            items.append(("bond", th.nonligand_bond, "Non-ligand bond"))
-        else:
-            items.append(("bond", th.domain1_bond, "Domain 1 / Antigen"))
-            items.append(("bond", th.domain2_bond, "Domain 2 / Antibody"))
-        items.append(("hbond", th.hbond, "Hydrogen bond (A)"))
-        if scene.metrics.n_salt_bridges > 0:
-            items.append(("hbond", th.salt_bridge, "Salt bridge"))
-        if scene.metrics.n_metal_bonds > 0:
-            items.append(("metal", th.metal_bond, "Metal coordination"))
-        if scene.metrics.n_covalent_bonds > 0:
-            items.append(("bond", th.covalent_bond, "Covalent link"))
-        if scene.metrics.n_disulfide_bonds > 0:
-            items.append(("hbond", th.disulfide_bond, "Disulfide bridge"))
-        items.append(("arc", th.hydrophobic_arc, "Hydrophobic contact"))
-        if scene.show_sasa_legend:
-            items.append(("sasa", th.sasa_color, "Solvent accessibility"))
-
-        cols = min(len(items), max(3, int((w_px - 36) // 145)))
-        col_w = max(130.0, (w_px - 36.0) / max(cols, 1))
         for idx, (sym, col, caption) in enumerate(items):
             r_i, c_i = divmod(idx, cols)
-            x0 = 24.0 + c_i * col_w
-            y0 = ly_base + 4.0 + r_i * 22.0
+            x0 = 22.0 + c_i * col_w
+            y0 = ly_base + 4.0 + r_i * row_step
             if sym == "bond":
                 lines.append(f'    <line x1="{x0:.1f}" y1="{y0:.1f}" x2="{x0 + 22:.1f}" y2="{y0:.1f}" stroke="{col}" stroke-width="3.2" stroke-linecap="round"/>')
                 lines.append(f'    <circle cx="{x0:.1f}" cy="{y0:.1f}" r="3.6" fill="{th.element_colors["N"]}" stroke="#111" stroke-width="0.6"/>')
@@ -570,7 +572,7 @@ def render_svg(scene: Scene2D, *, theme: ThemeName | Theme = "modern", scale: fl
                 lines.append(f'    <circle cx="{x0 + 11:.1f}" cy="{y0:.1f}" r="6.5" fill="{col}" fill-opacity="0.45"/>')
                 lines.append(f'    <circle cx="{x0 + 11:.1f}" cy="{y0:.1f}" r="3.2" fill="{th.element_colors["C"]}"/>')
             lines.append(
-                f'    <text x="{x0 + 30:.1f}" y="{y0 + 3.2:.1f}" font-family="{th.font_svg}" font-size="9.5" fill="#1E293B">{xml_escape(caption)}</text>'
+                f'    <text x="{x0 + 28:.1f}" y="{y0 + 3.2:.1f}" font-family="{th.font_svg}" font-size="9.2" fill="#1E293B">{xml_escape(caption)}</text>'
             )
         lines.append("  </g>")
 
@@ -583,9 +585,14 @@ def render_svg(scene: Scene2D, *, theme: ThemeName | Theme = "modern", scale: fl
 # ---------------------------------------------------------------------------
 
 
+def _ps_single_line(text: str) -> str:
+    """Sanitize text to single-line printable ASCII (prevents DSC comment newline injection)."""
+    collapsed = " ".join(text.replace("\r", " ").replace("\n", " ").replace("\t", " ").split())
+    return collapsed.encode("ascii", errors="replace").decode("ascii")
+
+
 def _ps_escape(text: str) -> str:
-    # Restrict PostScript strings to clean ASCII with escaped parens/backslashes
-    clean = text.encode("ascii", errors="replace").decode("ascii")
+    clean = _ps_single_line(text)
     return clean.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
 
 
@@ -608,7 +615,7 @@ def render_postscript(scene: Scene2D, *, theme: ThemeName | Theme = "modern", sc
     out: list[str] = [
         "%!PS-Adobe-3.0",
         "%%Creator: pyligplot",
-        f"%%Title: {scene.title.encode('ascii', errors='replace').decode('ascii')}",
+        f"%%Title: {_ps_single_line(scene.title)}",
         f"%%BoundingBox: 0 0 {int(math.ceil(w_pt))} {int(math.ceil(h_pt))}",
         "%%Pages: 1",
         "%%EndComments",
@@ -624,7 +631,7 @@ def render_postscript(scene: Scene2D, *, theme: ThemeName | Theme = "modern", sc
         f"{rgb_cmd(th.background)} 0 0 {w_pt:.2f} {h_pt:.2f} rectfill",
     ]
 
-    # 1. Optional SASA shading halos (blended onto white background for PostScript compatibility)
+    # 1. Optional SASA shading halos
     if scene.sasa_halos:
         sr, sg, sb = _hex_to_rgb01(th.sasa_color)
         for h in scene.sasa_halos:
@@ -710,13 +717,14 @@ def render_postscript(scene: Scene2D, *, theme: ThemeName | Theme = "modern", sc
         col = th.cdr_colors.get(br.loop, "#334155")
         out.append(f"gsave {rgb_cmd(col)} 1.4 setlinewidth")
         if br.orientation == "horizontal":
-            x1p, x2p, yp = px(br.x1), px(br.x2), py(br.y)
+            x1p, x2p, yp = px(br.x1), px(br.x2), py(br.y1)
             out.append(f"newpath {x1p:.2f} {yp + 5:.2f} moveto {x1p:.2f} {yp:.2f} lineto {x2p:.2f} {yp:.2f} lineto {x2p:.2f} {yp + 5:.2f} lineto stroke")
             out.append(f"/{th.font_ps_bold} findfont 9.5 scalefont setfont {0.5 * (x1p + x2p):.2f} {yp - 12:.2f} moveto ({_ps_escape(br.label)}) CT")
         else:
-            xp, y1p, y2p = px(br.x1), py(br.y), py(br.x2)
-            out.append(f"newpath {xp + 5:.2f} {y1p:.2f} moveto {xp:.2f} {y1p:.2f} lineto {xp:.2f} {y2p:.2f} lineto {xp + 5:.2f} {y2p:.2f} lineto stroke")
-            out.append(f"/{th.font_ps_bold} findfont 9.0 scalefont setfont {xp - 8:.2f} {0.5 * (y1p + y2p):.2f} moveto ({_ps_escape(br.label)}) RT")
+            # Vertical portrait bracket: ticks point LEFT toward Antibody residues, text sits to the RIGHT
+            xp, y1p, y2p = px(br.x1), py(br.y1), py(br.y2)
+            out.append(f"newpath {xp - 5:.2f} {y1p:.2f} moveto {xp:.2f} {y1p:.2f} lineto {xp:.2f} {y2p:.2f} lineto {xp - 5:.2f} {y2p:.2f} lineto stroke")
+            out.append(f"/{th.font_ps_bold} findfont 9.0 scalefont setfont {xp + 6:.2f} {0.5 * (y1p + y2p) - 3.0:.2f} moveto ({_ps_escape(br.label)}) show")
         out.append("grestore")
 
     # 8. Text labels & title
@@ -735,26 +743,36 @@ def render_postscript(scene: Scene2D, *, theme: ThemeName | Theme = "modern", sc
             f"{w_pt * 0.5:.2f} {h_pt - 18:.2f} moveto ({_ps_escape(scene.title)}) CT"
         )
 
-    # 9. Legend
+    # 9. Legend (multi-row wrapped strictly inside BoundingBox, with all active interaction types)
     if scene.show_legend:
-        out.append(f"0.80 0.84 0.88 setrgbcolor 0.8 setlinewidth {w_pt - 14:.1f} 48 14 48 L")
-        items_ps = [
-            (th.ligand_bond if scene.mode == "ligplot" else th.domain1_bond, "Ligand / Domain 1", False),
-            (th.nonligand_bond if scene.mode == "ligplot" else th.domain2_bond, "Protein / Domain 2", False),
-            (th.hbond, "H-bond (A)", True),
-            (th.hydrophobic_arc, "Hydrophobic arc", False),
-        ]
-        col_w = max(95.0, (w_pt - 28.0) / len(items_ps))
-        for idx, (col, cap, dashed) in enumerate(items_ps):
-            x0 = 18.0 + idx * col_w
-            y0 = 26.0
-            out.append(f"gsave {rgb_cmd(col)} 2.0 setlinewidth")
-            if dashed:
-                out.append("[3 2] 0 setdash")
-            out.append(f"{x0 + 18:.1f} {y0:.1f} {x0:.1f} {y0:.1f} L grestore")
+        items = _legend_items(scene, th)
+        cols = max(1, min(len(items), int((w_pt - 28.0) // (4.6 * scale))))
+        n_rows_leg = max(1, math.ceil(len(items) / cols))
+        row_step = 18.0
+        div_y_pt = n_rows_leg * row_step + 18.0
+        col_w = (w_pt - 28.0) / cols
+        out.append(f"0.80 0.84 0.88 setrgbcolor 0.8 setlinewidth {w_pt - 14:.1f} {div_y_pt:.1f} 14 {div_y_pt:.1f} L")
+
+        for idx, (sym, col, cap) in enumerate(items):
+            r_i, c_i = divmod(idx, cols)
+            x0 = 16.0 + c_i * col_w
+            y0 = div_y_pt - 14.0 - r_i * row_step
+            if sym == "bond":
+                out.append(f"gsave {rgb_cmd(col)} 2.2 setlinewidth {x0 + 16:.1f} {y0:.1f} {x0:.1f} {y0:.1f} L grestore")
+            elif sym == "hbond":
+                out.append(f"gsave {rgb_cmd(col)} 1.6 setlinewidth [3 2] 0 setdash {x0 + 16:.1f} {y0:.1f} {x0:.1f} {y0:.1f} L grestore")
+            elif sym == "metal":
+                out.append(f"gsave {rgb_cmd(col)} 1.6 setlinewidth [1.5 2] 0 setdash {x0 + 16:.1f} {y0:.1f} {x0:.1f} {y0:.1f} L grestore")
+                out.append(f"{rgb_cmd(th.element_colors['METAL'])} {x0 + 8:.1f} {y0:.1f} 3.0 C")
+            elif sym == "arc":
+                out.append(f"gsave {rgb_cmd(col)} 1.4 setlinewidth newpath {x0 + 8:.1f} {y0 - 3:.1f} 5.5 25 155 arc stroke grestore")
+            elif sym == "sasa":
+                sr, sg, sb = _hex_to_rgb01(col)
+                out.append(f"{1.0 - 0.45 * (1.0 - sr):.3f} {1.0 - 0.45 * (1.0 - sg):.3f} {1.0 - 0.45 * (1.0 - sb):.3f} setrgbcolor {x0 + 8:.1f} {y0:.1f} 5.2 C")
+                out.append(f"{rgb_cmd(th.element_colors['C'])} {x0 + 8:.1f} {y0:.1f} 2.4 C")
             out.append(
-                f"0.12 0.16 0.23 setrgbcolor /{th.font_ps} findfont 8 scalefont setfont "
-                f"{x0 + 23:.1f} {y0 - 2.6:.1f} moveto ({_ps_escape(cap)}) show"
+                f"0.12 0.16 0.23 setrgbcolor /{th.font_ps} findfont 7.5 scalefont setfont "
+                f"{x0 + 21:.1f} {y0 - 2.4:.1f} moveto ({_ps_escape(cap)}) show"
             )
 
     out.append("showpage")
@@ -763,7 +781,7 @@ def render_postscript(scene: Scene2D, *, theme: ThemeName | Theme = "modern", sc
 
 
 # ---------------------------------------------------------------------------
-# Matplotlib PNG / PDF Renderer (PSF/BSD permissive, zero LGPL Cairo)
+# Matplotlib PNG / PDF Renderer (OO Figure + Canvas; never mutates pyplot state)
 # ---------------------------------------------------------------------------
 
 
@@ -774,12 +792,18 @@ def render_matplotlib(
     theme: ThemeName | Theme = "modern",
     dpi: int = 250,
 ) -> None:
-    """Render a Scene2D via Matplotlib Agg to PNG or vector PDF."""
+    """Render a Scene2D via Matplotlib OO Figure/Canvas to PNG or vector PDF."""
     th = get_theme(theme)
-    fig_w = float(np.clip(scene.width * 0.42, 4.5, 22.0))
-    fig_h = float(np.clip(scene.height * 0.42, 4.0, 22.0))
-    fig, ax = plt.subplots(figsize=(fig_w, fig_h), dpi=dpi)
-    fig.patch.set_facecolor(th.background)
+    raw_w = scene.width * 0.42
+    raw_h = scene.height * 0.42
+    fig_w = float(np.clip(raw_w, 4.5, 22.0))
+    fig_h = float(np.clip(raw_h, 4.0, 22.0))
+    # Scale text down cleanly when very wide/tall scenes hit the 22-inch cap
+    font_scale = min(1.0, fig_w / max(raw_w, 1e-6), fig_h / max(raw_h, 1e-6))
+
+    fig = Figure(figsize=(fig_w, fig_h), dpi=dpi, facecolor=th.background)
+    canvas = FigureCanvasPdf(fig) if out_path.suffix.lower() == ".pdf" else FigureCanvasAgg(fig)
+    ax = fig.add_axes([0.02, 0.02, 0.96, 0.96])
     ax.set_facecolor(th.background)
     ax.set_xlim(scene.xmin, scene.xmax)
     ax.set_ylim(scene.ymin, scene.ymax)
@@ -801,13 +825,13 @@ def render_matplotlib(
         col = _bond_color(b.role, th)
         ls = (0, (4, 3)) if b.role == "elastic" else "-"
         for x1, y1, x2, y2, w_sc in _bond_parallel_segments(b):
-            ax.plot([x1, x2], [y1, y2], color=col, lw=max(1.2, b.width * w_sc * 1.9), ls=ls, solid_capstyle="round", zorder=3)
+            ax.plot([x1, x2], [y1, y2], color=col, lw=max(1.2, b.width * w_sc * 1.9 * font_scale), ls=ls, solid_capstyle="round", zorder=3)
 
     # 4. Interaction lines & distance pills
     for il in scene.interaction_lines:
         col = _interaction_color(il.kind, th)
         ls = "-" if il.kind == "covalent" else ((0, (2, 2.5)) if il.kind == "metal" else (0, (4, 3)))
-        lw = 2.1 if il.kind == "covalent" else 1.4
+        lw = (2.1 if il.kind == "covalent" else 1.4) * max(0.7, font_scale)
         ax.plot([il.x1, il.x2], [il.y1, il.y2], color=col, lw=lw, ls=ls, zorder=4)
         if il.distance is not None and il.label_pos is not None:
             ax.text(
@@ -815,7 +839,7 @@ def render_matplotlib(
                 il.label_pos[1],
                 f"{il.distance:.2f}",
                 color=col,
-                fontsize=7.2,
+                fontsize=max(4.5, 7.2 * font_scale),
                 fontfamily=th.font_mpl,
                 fontweight="bold",
                 ha="center",
@@ -831,9 +855,9 @@ def render_matplotlib(
             arc.cx, arc.cy, arc.radius, arc.angle_deg, arc.span_deg, arc.n_spokes, arc.spoke_length
         )
         xs_a, ys_a = zip(*pts, strict=True)
-        ax.plot(xs_a, ys_a, color=col, lw=1.45, solid_capstyle="round", zorder=4)
+        ax.plot(xs_a, ys_a, color=col, lw=1.45 * max(0.7, font_scale), solid_capstyle="round", zorder=4)
         for x0, y0, x1, y1 in spokes:
-            ax.plot([x0, x1], [y0, y1], color=col, lw=1.05, solid_capstyle="round", zorder=4)
+            ax.plot([x0, x1], [y0, y1], color=col, lw=1.05 * max(0.7, font_scale), solid_capstyle="round", zorder=4)
 
     # 6. Atom spheres + hydrophobic rim ticks + atom names
     for at in scene.atoms:
@@ -858,7 +882,7 @@ def render_matplotlib(
                 at.label_pos[1],
                 at.atom_name,
                 color=th.atom_name_text,
-                fontsize=5.8,
+                fontsize=max(3.8, 5.8 * font_scale),
                 fontfamily=th.font_mpl,
                 ha="center",
                 va="center",
@@ -869,13 +893,13 @@ def render_matplotlib(
     for br in scene.cdr_brackets:
         col = th.cdr_colors.get(br.loop, "#334155")
         if br.orientation == "horizontal":
-            ax.plot([br.x1, br.x1, br.x2, br.x2], [br.y + 0.22, br.y, br.y, br.y + 0.22], color=col, lw=1.4, zorder=7)
+            ax.plot([br.x1, br.x1, br.x2, br.x2], [br.y1 + 0.22, br.y1, br.y1, br.y1 + 0.22], color=col, lw=1.4, zorder=7)
             ax.text(
                 0.5 * (br.x1 + br.x2),
-                br.y - 0.42,
+                br.y1 - 0.42,
                 br.label,
                 color=col,
-                fontsize=9.2,
+                fontsize=max(5.5, 9.2 * font_scale),
                 fontfamily=th.font_mpl,
                 fontweight="bold",
                 ha="center",
@@ -883,16 +907,17 @@ def render_matplotlib(
                 zorder=8,
             )
         else:
-            ax.plot([br.x1 + 0.22, br.x1, br.x1, br.x1 + 0.22], [br.y, br.y, br.x2, br.x2], color=col, lw=1.4, zorder=7)
+            # Vertical portrait bracket: ticks point LEFT toward Antibody residues, text sits to the RIGHT
+            ax.plot([br.x1 - 0.22, br.x1, br.x1, br.x1 - 0.22], [br.y1, br.y1, br.y2, br.y2], color=col, lw=1.4, zorder=7)
             ax.text(
-                br.x1 - 0.32,
-                0.5 * (br.y + br.x2),
+                br.x1 + 0.28,
+                0.5 * (br.y1 + br.y2),
                 br.label,
                 color=col,
-                fontsize=8.8,
+                fontsize=max(5.5, 8.8 * font_scale),
                 fontfamily=th.font_mpl,
                 fontweight="bold",
-                ha="right",
+                ha="left",
                 va="center",
                 zorder=8,
             )
@@ -904,7 +929,7 @@ def render_matplotlib(
             lb.y,
             lb.text,
             color=_label_color(lb.role, th),
-            fontsize=lb.font_size * 0.88,
+            fontsize=max(4.8, lb.font_size * 0.88 * font_scale),
             fontfamily=th.font_mpl,
             fontweight="bold" if lb.bold else "normal",
             ha=lb.align,
@@ -912,12 +937,13 @@ def render_matplotlib(
             zorder=9,
         )
     if scene.title:
+        title_clean = " ".join(scene.title.splitlines())
         ax.text(
             0.5 * (scene.xmin + scene.xmax),
             scene.ymax - 0.45,
-            scene.title,
+            title_clean,
             color=th.title_text,
-            fontsize=11.5,
+            fontsize=max(7.0, 11.5 * font_scale),
             fontfamily=th.font_mpl,
             fontweight="bold",
             ha="center",
@@ -925,53 +951,61 @@ def render_matplotlib(
             zorder=9,
         )
 
-    # 9. Legend bar at bottom
+    # 9. Legend bar at bottom (multi-row wrapped cleanly to match normalize_bounds)
     if scene.show_legend:
-        ly = scene.ymin + 1.55
-        ax.plot([scene.xmin + 0.6, scene.xmax - 0.6], [ly + 0.55, ly + 0.55], color="#CBD5E1", lw=0.8, zorder=2)
-        leg_items = [
-            ("bond", th.ligand_bond if scene.mode == "ligplot" else th.domain1_bond, "Ligand bond" if scene.mode == "ligplot" else "Domain 1 / Antigen"),
-            ("bond", th.nonligand_bond if scene.mode == "ligplot" else th.domain2_bond, "Non-ligand bond" if scene.mode == "ligplot" else "Domain 2 / Antibody"),
-            ("hbond", th.hbond, "H-bond (A)"),
-            ("arc", th.hydrophobic_arc, "Hydrophobic"),
-        ]
-        if scene.metrics.n_metal_bonds > 0:
-            leg_items.append(("metal", th.metal_bond, "Metal"))
-        if scene.metrics.n_salt_bridges > 0:
-            leg_items.append(("hbond", th.salt_bridge, "Salt bridge"))
-        if scene.show_sasa_legend:
-            leg_items.append(("sasa", th.sasa_color, "SASA"))
+        leg_items = _legend_items(scene, th)
+        cols = max(1, min(len(leg_items), int((scene.width - 1.2) // 4.6)))
+        n_rows_leg = max(1, math.ceil(len(leg_items) / cols))
+        row_h = 0.85
+        top_div_y = scene.ymin + 0.85 + n_rows_leg * row_h
+        ax.plot([scene.xmin + 0.6, scene.xmax - 0.6], [top_div_y, top_div_y], color="#CBD5E1", lw=0.8, zorder=2)
 
         span_x = (scene.xmax - scene.xmin) - 1.4
-        step_x = span_x / max(len(leg_items), 1)
+        step_x = span_x / cols
         for idx, (sym, col, cap) in enumerate(leg_items):
-            x0 = scene.xmin + 0.8 + idx * step_x
+            r_i, c_i = divmod(idx, cols)
+            x0 = scene.xmin + 0.8 + c_i * step_x
+            ly = top_div_y - 0.50 - r_i * row_h
             if sym == "bond":
-                ax.plot([x0, x0 + 0.75], [ly, ly], color=col, lw=2.6, solid_capstyle="round", zorder=5)
-                ax.add_patch(Circle((x0, ly), 0.14, facecolor=th.element_colors["N"], edgecolor="#111", lw=0.5, zorder=6))
-                ax.add_patch(Circle((x0 + 0.75, ly), 0.14, facecolor=th.element_colors["C"], edgecolor="#111", lw=0.5, zorder=6))
-            elif sym == "hbond":
-                ax.plot([x0, x0 + 0.75], [ly, ly], color=col, lw=1.6, ls=(0, (4, 3)), zorder=5)
+                ax.plot([x0, x0 + 0.72], [ly, ly], color=col, lw=2.4 * max(0.7, font_scale), solid_capstyle="round", zorder=5)
                 ax.add_patch(Circle((x0, ly), 0.13, facecolor=th.element_colors["N"], edgecolor="#111", lw=0.5, zorder=6))
-                ax.add_patch(Circle((x0 + 0.75, ly), 0.13, facecolor=th.element_colors["O"], edgecolor="#111", lw=0.5, zorder=6))
+                ax.add_patch(Circle((x0 + 0.72, ly), 0.13, facecolor=th.element_colors["C"], edgecolor="#111", lw=0.5, zorder=6))
+            elif sym == "hbond":
+                ax.plot([x0, x0 + 0.72], [ly, ly], color=col, lw=1.5 * max(0.7, font_scale), ls=(0, (4, 3)), zorder=5)
+                ax.add_patch(Circle((x0, ly), 0.12, facecolor=th.element_colors["N"], edgecolor="#111", lw=0.5, zorder=6))
+                ax.add_patch(Circle((x0 + 0.72, ly), 0.12, facecolor=th.element_colors["O"], edgecolor="#111", lw=0.5, zorder=6))
             elif sym == "metal":
-                ax.plot([x0, x0 + 0.75], [ly, ly], color=col, lw=1.5, ls=(0, (2, 2.5)), zorder=5)
-                ax.add_patch(Circle((x0 + 0.37, ly), 0.15, facecolor=th.element_colors["METAL"], edgecolor="#111", lw=0.5, zorder=6))
+                ax.plot([x0, x0 + 0.72], [ly, ly], color=col, lw=1.5 * max(0.7, font_scale), ls=(0, (2, 2.5)), zorder=5)
+                ax.add_patch(Circle((x0 + 0.36, ly), 0.14, facecolor=th.element_colors["METAL"], edgecolor="#111", lw=0.5, zorder=6))
             elif sym == "arc":
-                pts_lg, spokes_lg = _spoked_arc_geometry(x0 + 0.38, ly - 0.12, 0.26, 90.0, 120.0, 6, 0.14)
+                pts_lg, spokes_lg = _spoked_arc_geometry(x0 + 0.36, ly - 0.10, 0.24, 90.0, 120.0, 6, 0.13)
                 lxs, lys = zip(*pts_lg, strict=True)
-                ax.plot(lxs, lys, color=col, lw=1.4, solid_capstyle="round", zorder=5)
+                ax.plot(lxs, lys, color=col, lw=1.3, solid_capstyle="round", zorder=5)
                 for sx0, sy0, sx1, sy1 in spokes_lg:
-                    ax.plot([sx0, sx1], [sy0, sy1], color=col, lw=0.9, solid_capstyle="round", zorder=5)
+                    ax.plot([sx0, sx1], [sy0, sy1], color=col, lw=0.85, solid_capstyle="round", zorder=5)
             elif sym == "sasa":
-                ax.add_patch(Circle((x0 + 0.37, ly), 0.24, facecolor=col, edgecolor="none", alpha=0.45, zorder=5))
-                ax.add_patch(Circle((x0 + 0.37, ly), 0.12, facecolor=th.element_colors["C"], edgecolor="none", zorder=6))
-            ax.text(x0 + 0.98, ly, cap, color="#1E293B", fontsize=7.4, fontfamily=th.font_mpl, ha="left", va="center", zorder=8)
+                ax.add_patch(Circle((x0 + 0.36, ly), 0.22, facecolor=col, edgecolor="none", alpha=0.45, zorder=5))
+                ax.add_patch(Circle((x0 + 0.36, ly), 0.11, facecolor=th.element_colors["C"], edgecolor="none", zorder=6))
+            ax.text(
+                x0 + 0.92,
+                ly,
+                cap,
+                color="#1E293B",
+                fontsize=max(4.8, 7.2 * font_scale),
+                fontfamily=th.font_mpl,
+                ha="left",
+                va="center",
+                zorder=8,
+            )
 
-    # Suppress unused import warning on FancyBboxPatch
-    _ = FancyBboxPatch
-    fig.savefig(out_path, dpi=dpi, bbox_inches="tight", pad_inches=0.08, facecolor=th.background)
-    plt.close(fig)
+    fig.savefig(
+        out_path,
+        dpi=dpi,
+        bbox_inches="tight",
+        pad_inches=0.08,
+        facecolor=th.background,
+    )
+    _ = canvas
 
 
 def save_scene(

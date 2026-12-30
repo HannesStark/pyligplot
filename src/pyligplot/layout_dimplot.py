@@ -44,6 +44,7 @@ class _InterfaceSlot:
     width: float = 2.4
     x_center: float = 0.0
     y_anchor: float = 0.0
+    is_repeat: bool = False
 
 
 def _orient_interface_residue(
@@ -161,13 +162,36 @@ def _minimize_row_crossings(
     top_res: list[ResidueKey],
     bot_res: list[ResidueKey],
     explicit_edges: list[tuple[ResidueKey, ResidueKey]],
+    pair_weights: dict[tuple[ResidueKey, ResidueKey], float] | None = None,
 ) -> list[ResidueKey]:
-    """Local 2-opt adjacent-swap pass on top row to eliminate cross-interface H-bond crossings."""
+    """Within-row barycenter sort + 2-opt adjacent swaps to minimize cross-interface H-bond crossings."""
     if len(top_res) <= 1 or len(bot_res) <= 1:
-        return top_res
+        return list(top_res)
     bot_pos = {r: i for i, r in enumerate(bot_res)}
-    top = list(top_res)
-    row_edges = [(tr, br) for tr, br in explicit_edges if tr in set(top) and br in bot_pos]
+    top_base = {r: i for i, r in enumerate(top_res)}
+
+    # First sort top_res directly above their within-row bottom partners (explicit edges weighted 10x)
+    scored: list[tuple[float, int, ResidueKey]] = []
+    for r in top_res:
+        w_sum = 0.0
+        p_sum = 0.0
+        for tr, br in explicit_edges:
+            if tr == r and br in bot_pos:
+                w_sum += 10.0
+                p_sum += 10.0 * bot_pos[br]
+        if pair_weights is not None:
+            for br, bp in bot_pos.items():
+                w = pair_weights.get((r, br), 0.0)
+                if w > 0.0:
+                    w_sum += w
+                    p_sum += w * bp
+        bary = (p_sum / w_sum) if w_sum > 0.0 else float(top_base[r])
+        scored.append((bary, top_base[r], r))
+    scored.sort(key=lambda t: (t[0], t[1]))
+    top = [t[2] for t in scored]
+
+    top_set = set(top)
+    row_edges = [(tr, br) for tr, br in explicit_edges if tr in top_set and br in bot_pos]
     if len(row_edges) <= 1:
         return top
 
@@ -208,22 +232,37 @@ def _choose_row_splits(
     max_per_row: int,
     cdr_map: dict[ResidueKey, CDRLoop] | None = None,
 ) -> list[tuple[list[ResidueKey], list[ResidueKey]]]:
-    """Split a long interface into balanced rows while keeping H-bonded pairs and CDR loops intact."""
+    """Split a long interface into balanced rows while preventing cross-row H-bond slashes."""
+    if max_per_row < 1:
+        raise ValueError(f"max_per_row must be >= 1, got {max_per_row}")
+
     n_bot = len(bot_ordered)
     n_top = len(top_ordered)
+    if n_bot == 0 and n_top == 0:
+        return []
     if max(n_bot, n_top) <= max_per_row:
-        return [(top_ordered, bot_ordered)]
+        return [(_minimize_row_crossings(top_ordered, bot_ordered, explicit_edges, all_pair_weights), list(bot_ordered))]
 
     n_rows = max(2, math.ceil(max(n_bot, n_top) / max_per_row))
-    if n_bot <= 1:
-        # Split top into chunks directly
+
+    # Handle asymmetric interfaces where n_bot < n_rows by splitting top_ordered directly
+    # and placing contacting bottom residues in each row (no empty bottom rows)
+    if n_bot < n_rows:
         chunks: list[tuple[list[ResidueKey], list[ResidueKey]]] = []
         step = math.ceil(n_top / n_rows)
         for r in range(n_rows):
             t_slice = top_ordered[r * step : (r + 1) * step]
-            b_slice = bot_ordered if r == 0 else []
-            if t_slice or b_slice:
-                chunks.append((t_slice, b_slice))
+            if not t_slice:
+                continue
+            t_set = set(t_slice)
+            b_slice = [
+                br
+                for br in bot_ordered
+                if any((tr, br) in all_pair_weights or (tr, br) in explicit_edges for tr in t_set)
+            ]
+            if not b_slice and r == 0:
+                b_slice = list(bot_ordered)
+            chunks.append((_minimize_row_crossings(t_slice, b_slice, explicit_edges, all_pair_weights), b_slice))
         return chunks
 
     # Choose cut indices on bot_ordered that avoid breaking CDR loops or explicit H-bond groups
@@ -238,23 +277,24 @@ def _choose_row_splits(
         ideal = round(k * n_bot / n_rows)
         lo = max(cuts[-1] + 1, ideal - 2)
         hi = min(n_bot - (n_rows - k), ideal + 2)
-        best_c = ideal
-        best_pen = float("inf")
-        for c in range(lo, hi + 1):
-            pen = 0.25 * abs(c - ideal)
-            # Strongly discourage splitting a contiguous CDR loop across two rows
-            if cdr_map is not None:
-                l_prev = cdr_map.get(bot_ordered[c - 1], "FR")
-                l_next = cdr_map.get(bot_ordered[c], "FR")
-                if l_prev == l_next and l_prev != "FR":
-                    pen += 6.0
-            # Strongly discourage splitting a top residue's multiple H-bond partners across rows
-            for _tr, b_list in top_to_bot_explicit.items():
-                if any(b < c for b in b_list) and any(b >= c for b in b_list):
-                    pen += 10.0
-            if pen < best_pen:
-                best_pen = pen
-                best_c = c
+        if lo > hi:
+            best_c = min(n_bot - (n_rows - k), cuts[-1] + 1)
+        else:
+            best_c = ideal
+            best_pen = float("inf")
+            for c in range(lo, hi + 1):
+                pen = 0.25 * abs(c - ideal)
+                if cdr_map is not None:
+                    l_prev = cdr_map.get(bot_ordered[c - 1], "FR")
+                    l_next = cdr_map.get(bot_ordered[c], "FR")
+                    if l_prev == l_next and l_prev != "FR":
+                        pen += 6.0
+                for _tr, b_list in top_to_bot_explicit.items():
+                    if any(b < c for b in b_list) and any(b >= c for b in b_list):
+                        pen += 10.0
+                if pen < best_pen:
+                    best_pen = pen
+                    best_c = c
         cuts.append(best_c)
     cuts.append(n_bot)
 
@@ -264,13 +304,23 @@ def _choose_row_splits(
         for br in brs:
             bot_row_of[br] = r_i
 
-    # Assign each top residue to the row of its strongest contact (explicit H-bonds weighted 10x)
+    # Assign each top residue to EVERY row where it has an explicit interaction (prevents cross-row slashes!),
+    # or to the single row of its strongest hydrophobic contact if hydrophobic-only.
     top_rows: list[list[ResidueKey]] = [[] for _ in range(len(bot_rows))]
+    top_explicit_rows: dict[ResidueKey, set[int]] = {}
+    for tr, br in explicit_edges:
+        if br in bot_row_of:
+            top_explicit_rows.setdefault(tr, set()).add(bot_row_of[br])
+
     for tr in top_ordered:
+        exp_rs = top_explicit_rows.get(tr)
+        if exp_rs:
+            for r_i in sorted(exp_rs):
+                if tr not in top_rows[r_i]:
+                    top_rows[r_i].append(tr)
+            continue
+
         row_scores = [0.0] * len(bot_rows)
-        for tr_e, br_e in explicit_edges:
-            if tr_e == tr and br_e in bot_row_of:
-                row_scores[bot_row_of[br_e]] += 10.0
         for br, r_i in bot_row_of.items():
             w = all_pair_weights.get((tr, br), 0.0)
             if w > 0.0:
@@ -278,16 +328,14 @@ def _choose_row_splits(
         if max(row_scores) > 0.0:
             best_r = int(np.argmax(row_scores))
         else:
-            # Fallback proportional placement
             t_pos = top_ordered.index(tr)
             best_r = min(len(bot_rows) - 1, int(t_pos * len(bot_rows) / max(n_top, 1)))
         top_rows[best_r].append(tr)
 
-    # Re-balance if any top row got overloaded compared to max_per_row + 3 (only move non-H-bonded arcs)
-    explicit_top_set = {tr for tr, _ in explicit_edges}
+    # Re-balance hydrophobic-only top residues if any row significantly exceeds max_per_row
+    explicit_top_set = set(top_explicit_rows.keys())
     for r_i in range(len(top_rows)):
-        while len(top_rows[r_i]) > max_per_row + 3 and len(top_rows) > 1:
-            # Find an adjacent smaller row
+        while len(top_rows[r_i]) > max_per_row + 2 and len(top_rows) > 1:
             neighbors = [n_i for n_i in (r_i - 1, r_i + 1) if 0 <= n_i < len(top_rows)]
             tgt = min(neighbors, key=lambda n_i: len(top_rows[n_i]))
             if len(top_rows[tgt]) >= len(top_rows[r_i]) - 1:
@@ -302,11 +350,21 @@ def _choose_row_splits(
             else:
                 top_rows[tgt].append(chosen)
 
-    return [(_minimize_row_crossings(t_r, b_r, explicit_edges), b_r) for t_r, b_r in zip(top_rows, bot_rows, strict=True) if t_r or b_r]
+    return [
+        (_minimize_row_crossings(t_r, b_r, explicit_edges, all_pair_weights), b_r)
+        for t_r, b_r in zip(top_rows, bot_rows, strict=True)
+        if t_r or b_r
+    ]
 
 
 def _rotate_scene_portrait(scene: Scene2D) -> None:
-    """Rotate a horizontal split-interface scene 90 degrees into portrait (vertical divider) mode."""
+    """Rotate a horizontal split-interface scene 90 degrees into portrait (vertical divider) mode.
+
+    Mapping ``(x, y) -> (-y, x)`` puts Domain 1 / Antigen on the LEFT of the vertical divider
+    and Domain 2 / Antibody on the RIGHT. Residue labels are aligned outward (``right`` on left
+    side, ``left`` on right side) so horizontal text never overlaps atoms or arcs, and vertical
+    CDR brackets sit cleanly to the right of the Antibody residue labels.
+    """
 
     def _rot(x: float, y: float) -> tuple[float, float]:
         return (-y, x)
@@ -365,25 +423,83 @@ def _rotate_scene_portrait(scene: Scene2D) -> None:
         )
         for at in scene.atoms
     ]
-    scene.labels = [
-        TextLabel2D(
-            *_rot(lb.x, lb.y),
-            text=lb.text,
-            font_size=lb.font_size,
-            role=lb.role,
-            bold=lb.bold,
-            align=lb.align,
-            box_w=lb.box_w,
-            box_h=lb.box_h,
-        )
-        for lb in scene.labels
-    ]
+
+    # Track rightmost extent of right-side residue labels per vertical strip for clean CDR bracket clearance
+    rotated_labels: list[TextLabel2D] = []
+    right_label_max_x: list[tuple[float, float]] = []  # (y, x_right)
+    for lb in scene.labels:
+        rx, ry = _rot(lb.x, lb.y)
+        w_est = max(lb.box_w, len(lb.text) * lb.font_size * 0.034)
+        if lb.role == "domain1_res":
+            # Left side of vertical divider: extend text leftward away from atoms/arcs
+            new_x = rx - 0.18
+            rotated_labels.append(
+                TextLabel2D(
+                    new_x,
+                    ry,
+                    text=lb.text,
+                    font_size=lb.font_size,
+                    role=lb.role,
+                    bold=lb.bold,
+                    align="right",
+                    box_w=w_est,
+                    box_h=lb.box_h,
+                )
+            )
+        elif lb.role == "domain2_res" or lb.role.startswith("cdr_"):
+            # Right side of vertical divider: extend text rightward away from atoms/arcs
+            new_x = rx + 0.18
+            right_label_max_x.append((ry, new_x + w_est))
+            rotated_labels.append(
+                TextLabel2D(
+                    new_x,
+                    ry,
+                    text=lb.text,
+                    font_size=lb.font_size,
+                    role=lb.role,
+                    bold=lb.bold,
+                    align="left",
+                    box_w=w_est,
+                    box_h=lb.box_h,
+                )
+            )
+        else:
+            rotated_labels.append(
+                TextLabel2D(
+                    rx,
+                    ry,
+                    text=lb.text,
+                    font_size=lb.font_size,
+                    role=lb.role,
+                    bold=lb.bold,
+                    align=lb.align,
+                    box_w=w_est,
+                    box_h=lb.box_h,
+                )
+            )
+    scene.labels = rotated_labels
+
     new_brackets: list[CDRBracket2D] = []
     for br in scene.cdr_brackets:
-        rx, ry1 = _rot(br.x1, br.y)
-        _, ry2 = _rot(br.x2, br.y)
+        rx, ry1 = _rot(br.x1, br.y1)
+        _, ry2 = _rot(br.x2, br.y1)
+        y_lo, y_hi = min(ry1, ry2), max(ry1, ry2)
+        # Ensure vertical bracket clears all right-extending Antibody labels in its Y band
+        band_max = max(
+            (xr for ly, xr in right_label_max_x if y_lo - 0.8 <= ly <= y_hi + 0.8 and rx - 5.0 <= xr <= rx + 4.5),
+            default=rx,
+        )
+        bx = max(rx, band_max + 0.45)
         new_brackets.append(
-            CDRBracket2D(x1=rx, x2=max(ry1, ry2), y=min(ry1, ry2), loop=br.loop, label=br.label, orientation="vertical")
+            CDRBracket2D(
+                x1=bx,
+                y1=y_lo,
+                x2=bx,
+                y2=y_hi,
+                loop=br.loop,
+                label=br.label,
+                orientation="vertical",
+            )
         )
     scene.cdr_brackets = new_brackets
 
@@ -417,7 +533,6 @@ def build_dimplot_scene(
         for ann in cdr_annotations:
             cdr_map.update(ann.residue_to_loop)
 
-    # Canonical sequence order lookup for each domain
     d1_order = {rk: i for i, rk in enumerate(domain1_residues)}
     d2_order = {rk: i for i, rk in enumerate(domain2_residues)}
 
@@ -437,7 +552,7 @@ def build_dimplot_scene(
         top_contact_atoms.setdefault(rec.residue_a, []).append(rec.atom_a)
         bot_contact_atoms.setdefault(rec.residue_b, []).append(rec.atom_b)
 
-    # Also capture bridging water-linked residues as explicit on both sides
+    # Capture bridging water-linked residues as explicit on both sides and add water-bridge edges
     water_set = set(contacts.waters)
     w_top_links: dict[ResidueKey, list[InteractionRecord]] = {}
     w_bot_links: dict[ResidueKey, list[InteractionRecord]] = {}
@@ -453,6 +568,7 @@ def build_dimplot_scene(
     for w_rk in water_set:
         for tl in w_top_links.get(w_rk, []):
             for bl in w_bot_links.get(w_rk, []):
+                explicit_edges.append((tl.residue_a, bl.residue_b))
                 pair_weights[(tl.residue_a, bl.residue_b)] = pair_weights.get((tl.residue_a, bl.residue_b), 0.0) + 6.0
 
     # Hydrophobic contacts across the interface
@@ -470,8 +586,6 @@ def build_dimplot_scene(
     all_top = sorted(explicit_top | hydro_top, key=lambda r: d1_order.get(r, 10**9))
     all_bot = sorted(explicit_bot | hydro_bot, key=lambda r: d2_order.get(r, 10**9))
 
-    # Antibody mode always preserves strict monotonic sequence order on the antibody side (bottom),
-    # fixing LigPlot+'s out-of-order residue placement bug in 1BJ1.
     fix_bottom = is_antibody or sequence_order
     top_ordered, bot_ordered = _barycenter_order(
         all_top, all_bot, pair_weights, fix_bottom=fix_bottom
@@ -482,7 +596,7 @@ def build_dimplot_scene(
         top_ordered,
         explicit_edges,
         pair_weights,
-        max_per_row=max(4, max_per_row),
+        max_per_row=max_per_row,
         cdr_map=cdr_map if is_antibody else None,
     )
 
@@ -496,14 +610,25 @@ def build_dimplot_scene(
 
     if not rows:
         scene.warnings.append("No interface contacts found between the selected domains.")
+        scene.metrics = compute_scene_metrics(scene, contacts, n_rows=0)
         scene.normalize_bounds(margin=1.4, legend_height=2.2 if show_legend else 0.0)
-        scene.metrics = compute_scene_metrics(scene, contacts, n_rows=1)
         return scene
 
     elems = np.char.upper(structure.atoms.element.astype(str))
     atom_names = np.char.strip(structure.atoms.atom_name.astype(str))
-    atom_pos_2d: dict[int, np.ndarray] = {}
-    residue_row_idx: dict[ResidueKey, int] = {}
+    # Key drawn atom coordinates by (row_idx, struct_atom_idx) so repeated residues never cross rows
+    row_atom_pos_2d: dict[tuple[int, int], np.ndarray] = {}
+    top_row_sets: list[set[ResidueKey]] = [set(t_list) for t_list, _ in rows]
+    bot_row_sets: list[set[ResidueKey]] = [set(b_list) for _, b_list in rows]
+
+    # Count occurrences across rows to append '*' on repeated multi-row bridging residues
+    top_occ_count: dict[ResidueKey, int] = {}
+    bot_occ_count: dict[ResidueKey, int] = {}
+    for t_list, b_list in rows:
+        for rk in t_list:
+            top_occ_count[rk] = top_occ_count.get(rk, 0) + 1
+        for rk in b_list:
+            bot_occ_count[rk] = bot_occ_count.get(rk, 0) + 1
 
     def _slot_role(side: str, cdr_loop: CDRLoop | None) -> str:
         if side == "bottom" and is_antibody:
@@ -515,40 +640,45 @@ def build_dimplot_scene(
             return f"cdr_{cdr_loop or 'FR'}"
         return "domain1_res" if side == "top" else "domain2_res"
 
-    # Pre-build flattened residue drawings and compute per-row heights & widths
     row_top_slots: list[list[_InterfaceSlot]] = []
     row_bot_slots: list[list[_InterfaceSlot]] = []
     row_top_heights: list[float] = []
     row_bot_heights: list[float] = []
+    seen_top_once: set[ResidueKey] = set()
+    seen_bot_once: set[ResidueKey] = set()
 
-    for r_idx, (t_res_list, b_res_list) in enumerate(rows):
+    for _r_idx, (t_res_list, b_res_list) in enumerate(rows):
         t_slots: list[_InterfaceSlot] = []
         b_slots: list[_InterfaceSlot] = []
         max_th = 2.6
         max_bh = 2.6
 
         for rk in t_res_list:
-            residue_row_idx[rk] = r_idx
+            is_rep = rk in seen_top_once
+            seen_top_once.add(rk)
+            lbl_len = len(rk.label()) + (1 if top_occ_count.get(rk, 1) > 1 else 0)
             is_exp = rk in explicit_top
             if is_exp:
                 draw, _, _ = flatten_residues_2d(
                     structure,
                     [rk],
                     target_bond_len=1.08,
-                    max_atoms=20,
+                    max_atoms=26,
                     anchor_struct_atoms=set(top_contact_atoms.get(rk, [])),
                     preserve_3d_orientation=False,
                 )
                 mn_x, mx_x, h = _orient_interface_residue(draw, top_contact_atoms.get(rk, []), side="top")
-                w = max(2.6, (mx_x - mn_x) + 1.45)
+                w = max(2.6, (mx_x - mn_x) + 1.45, lbl_len * 0.26 + 0.9)
                 max_th = max(max_th, h + 2.0)
-                t_slots.append(_InterfaceSlot(rk, True, None, draw, top_contact_atoms.get(rk, []), width=w))
+                t_slots.append(_InterfaceSlot(rk, True, None, draw, top_contact_atoms.get(rk, []), width=w, is_repeat=is_rep))
             else:
-                w = max(2.35, len(rk.label()) * 0.24 + 0.8)
-                t_slots.append(_InterfaceSlot(rk, False, None, None, None, width=w))
+                w = max(2.35, lbl_len * 0.26 + 0.9)
+                t_slots.append(_InterfaceSlot(rk, False, None, None, None, width=w, is_repeat=is_rep))
 
         for rk in b_res_list:
-            residue_row_idx[rk] = r_idx
+            is_rep = rk in seen_bot_once
+            seen_bot_once.add(rk)
+            lbl_len = len(rk.label()) + (1 if bot_occ_count.get(rk, 1) > 1 else 0)
             is_exp = rk in explicit_bot
             loop = cdr_map.get(rk, "FR") if is_antibody else None
             if is_exp:
@@ -556,33 +686,34 @@ def build_dimplot_scene(
                     structure,
                     [rk],
                     target_bond_len=1.08,
-                    max_atoms=20,
+                    max_atoms=26,
                     anchor_struct_atoms=set(bot_contact_atoms.get(rk, [])),
                     preserve_3d_orientation=False,
                 )
                 mn_x, mx_x, h = _orient_interface_residue(draw, bot_contact_atoms.get(rk, []), side="bottom")
-                w = max(2.6, (mx_x - mn_x) + 1.45)
+                w = max(2.6, (mx_x - mn_x) + 1.45, lbl_len * 0.26 + 0.9)
                 max_bh = max(max_bh, h + 2.2)
-                b_slots.append(_InterfaceSlot(rk, True, loop, draw, bot_contact_atoms.get(rk, []), width=w))
+                b_slots.append(_InterfaceSlot(rk, True, loop, draw, bot_contact_atoms.get(rk, []), width=w, is_repeat=is_rep))
             else:
-                w = max(2.35, len(rk.label()) * 0.24 + 0.8)
-                b_slots.append(_InterfaceSlot(rk, False, loop, None, None, width=w))
+                w = max(2.35, lbl_len * 0.26 + 0.9)
+                b_slots.append(_InterfaceSlot(rk, False, loop, None, None, width=w, is_repeat=is_rep))
 
         row_top_slots.append(t_slots)
         row_bot_slots.append(b_slots)
         row_top_heights.append(max_th)
         row_bot_heights.append(max_bh + (1.2 if is_antibody else 0.0))
 
-    # Lay out each row vertically from top to bottom
     cursor_y = 0.0
     row_divider_y: list[float] = []
     row_x_bounds: list[tuple[float, float]] = []
+    # Portrait mode rotates rows into side-by-side columns where horizontal residue + CDR labels need wider gutters
+    row_gutter = (7.4 if is_antibody else 5.2) if orientation == "portrait" else 1.8
 
     for r_idx in range(len(rows)):
         th = row_top_heights[r_idx]
         bh = row_bot_heights[r_idx]
         if r_idx > 0:
-            cursor_y -= th + 1.8
+            cursor_y -= th + row_gutter
         div_y = cursor_y
         row_divider_y.append(div_y)
         cursor_y -= bh
@@ -590,7 +721,6 @@ def build_dimplot_scene(
         t_slots = row_top_slots[r_idx]
         b_slots = row_bot_slots[r_idx]
 
-        # Compute symmetric centered x positions along each side of the divider
         def _assign_x(slots: list[_InterfaceSlot], total_target_w: float) -> tuple[float, float]:
             if not slots:
                 return 0.0, 0.0
@@ -612,19 +742,17 @@ def build_dimplot_scene(
         rx1 = max(tx1, bx1) + 0.6
         row_x_bounds.append((rx0, rx1))
 
-        # Horizontal dashed interface divider line
         scene.dividers.append(DividerLine2D(rx0, div_y, rx1, div_y))
 
         # Place top residues (above div_y)
         for s in t_slots:
+            lbl = s.residue.label() + ("*" if top_occ_count.get(s.residue, 1) > 1 else "")
             if s.is_explicit and s.drawing is not None:
-                # Center local drawing X around s.x_center, anchor at div_y + 1.15
                 mid_x = 0.5 * (float(np.min(s.drawing.local_coords[:, 0])) + float(np.max(s.drawing.local_coords[:, 0])))
                 s.drawing.world_offset = np.array([s.x_center - mid_x, div_y + 1.15], dtype=float)
                 wc = s.drawing.world_coords()
                 for li, s_idx in enumerate(s.drawing.atom_indices):
-                    atom_pos_2d[s_idx] = wc[li]
-                # Bonds & bond angles for open atom-label placement
+                    row_atom_pos_2d[(r_idx, s_idx)] = wc[li]
                 rings = _ring_centers_for_bonds(wc, s.drawing.bonds)
                 b_role = _slot_role("top", None)
                 b_dirs: dict[int, list[float]] = {}
@@ -644,7 +772,6 @@ def build_dimplot_scene(
                             ring_center=rings.get((min(li, lj), max(li, lj))),
                         )
                     )
-                # Atoms
                 for li, s_idx in enumerate(s.drawing.atom_indices):
                     pos = wc[li]
                     if show_sasa and structure.sasa_rsa is not None:
@@ -665,9 +792,7 @@ def build_dimplot_scene(
                             label_pos=lpos,
                         )
                     )
-                # Residue label cleanly above highest atom of this residue
-                top_y = float(np.max(wc[:, 1])) + 0.68
-                lbl = s.residue.label()
+                top_y = float(np.max(wc[:, 1])) + 0.72
                 scene.labels.append(
                     TextLabel2D(
                         s.x_center,
@@ -676,14 +801,12 @@ def build_dimplot_scene(
                         font_size=8.8,
                         role=_label_role("top", None),  # type: ignore[arg-type]
                         bold=True,
-                        box_w=len(lbl) * 0.21,
-                        box_h=0.45,
+                        box_w=len(lbl) * 0.26,
+                        box_h=0.46,
                     )
                 )
             else:
-                # Top hydrophobic spoked arc facing downward (-90 deg = 270 deg)
                 ay = div_y + 1.48
-                lbl = s.residue.label()
                 scene.hydrophobic_arcs.append(
                     HydrophobicArc2D(
                         cx=s.x_center,
@@ -695,31 +818,32 @@ def build_dimplot_scene(
                         spoke_length=0.34,
                         label=lbl,
                         label_x=s.x_center,
-                        label_y=ay + 0.52,
+                        label_y=ay + 0.56,
                         role=_slot_role("top", None),  # type: ignore[arg-type]
                     )
                 )
                 scene.labels.append(
                     TextLabel2D(
                         s.x_center,
-                        ay + 0.52,
+                        ay + 0.56,
                         lbl,
                         font_size=8.6,
                         role=_label_role("top", None),  # type: ignore[arg-type]
                         bold=True,
-                        box_w=len(lbl) * 0.20,
-                        box_h=0.44,
+                        box_w=len(lbl) * 0.25,
+                        box_h=0.45,
                     )
                 )
 
         # Place bottom residues (below div_y)
         for s in b_slots:
+            lbl = s.residue.label() + ("*" if bot_occ_count.get(s.residue, 1) > 1 else "")
             if s.is_explicit and s.drawing is not None:
                 mid_x = 0.5 * (float(np.min(s.drawing.local_coords[:, 0])) + float(np.max(s.drawing.local_coords[:, 0])))
                 s.drawing.world_offset = np.array([s.x_center - mid_x, div_y - 1.15], dtype=float)
                 wc = s.drawing.world_coords()
                 for li, s_idx in enumerate(s.drawing.atom_indices):
-                    atom_pos_2d[s_idx] = wc[li]
+                    row_atom_pos_2d[(r_idx, s_idx)] = wc[li]
                 rings = _ring_centers_for_bonds(wc, s.drawing.bonds)
                 b_role = _slot_role("bottom", s.cdr_loop)
                 b_dirs_b: dict[int, list[float]] = {}
@@ -759,8 +883,7 @@ def build_dimplot_scene(
                             label_pos=lpos,
                         )
                     )
-                bot_y = float(np.min(wc[:, 1])) - 0.68
-                lbl = s.residue.label()
+                bot_y = float(np.min(wc[:, 1])) - 0.72
                 scene.labels.append(
                     TextLabel2D(
                         s.x_center,
@@ -769,13 +892,12 @@ def build_dimplot_scene(
                         font_size=8.8,
                         role=_label_role("bottom", s.cdr_loop),  # type: ignore[arg-type]
                         bold=True,
-                        box_w=len(lbl) * 0.21,
-                        box_h=0.45,
+                        box_w=len(lbl) * 0.26,
+                        box_h=0.46,
                     )
                 )
             else:
                 ay = div_y - 1.48
-                lbl = s.residue.label()
                 scene.hydrophobic_arcs.append(
                     HydrophobicArc2D(
                         cx=s.x_center,
@@ -787,20 +909,20 @@ def build_dimplot_scene(
                         spoke_length=0.34,
                         label=lbl,
                         label_x=s.x_center,
-                        label_y=ay - 0.52,
+                        label_y=ay - 0.56,
                         role=_slot_role("bottom", s.cdr_loop),  # type: ignore[arg-type]
                     )
                 )
                 scene.labels.append(
                     TextLabel2D(
                         s.x_center,
-                        ay - 0.52,
+                        ay - 0.56,
                         lbl,
                         font_size=8.6,
                         role=_label_role("bottom", s.cdr_loop),  # type: ignore[arg-type]
                         bold=True,
-                        box_w=len(lbl) * 0.20,
-                        box_h=0.44,
+                        box_w=len(lbl) * 0.25,
+                        box_h=0.45,
                     )
                 )
 
@@ -819,8 +941,9 @@ def build_dimplot_scene(
                     scene.cdr_brackets.append(
                         CDRBracket2D(
                             x1=bx_l,
+                            y1=row_bot_min_y,
                             x2=bx_r,
-                            y=row_bot_min_y,
+                            y2=row_bot_min_y,
                             loop=lp,
                             label=f"Loop {lp}",
                             orientation="horizontal",
@@ -832,32 +955,52 @@ def build_dimplot_scene(
         row_waters = [
             w
             for w in sorted(water_set)
-            if any(residue_row_idx.get(tl.residue_a) == r_idx for tl in w_top_links.get(w, []))
-            and any(residue_row_idx.get(bl.residue_b) == r_idx for bl in w_bot_links.get(w, []))
+            if any(tl.residue_a in top_row_sets[r_idx] for tl in w_top_links.get(w, []))
+            and any(bl.residue_b in bot_row_sets[r_idx] for bl in w_bot_links.get(w, []))
         ]
+        used_water_xs: list[float] = []
         for wi_local, w_rk in enumerate(row_waters):
             linked_xs: list[float] = []
             for tl in w_top_links.get(w_rk, []):
-                if tl.atom_a in atom_pos_2d:
-                    linked_xs.append(float(atom_pos_2d[tl.atom_a][0]))
+                if (r_idx, tl.atom_a) in row_atom_pos_2d:
+                    linked_xs.append(float(row_atom_pos_2d[(r_idx, tl.atom_a)][0]))
             for bl in w_bot_links.get(w_rk, []):
-                if bl.atom_b in atom_pos_2d:
-                    linked_xs.append(float(atom_pos_2d[bl.atom_b][0]))
+                if (r_idx, bl.atom_b) in row_atom_pos_2d:
+                    linked_xs.append(float(row_atom_pos_2d[(r_idx, bl.atom_b)][0]))
             wx = float(np.mean(linked_xs)) if linked_xs else (rx0 + 1.5 + wi_local * 1.4)
+            # Nudge horizontally if another water sits too close on this divider
+            while any(abs(wx - ux) < 0.95 for ux in used_water_xs):
+                wx += 0.95
+            used_water_xs.append(wx)
             wy = div_y
             w_idx = structure.heavy_indices([w_rk])
             if len(w_idx) > 0:
-                atom_pos_2d[int(w_idx[0])] = np.array([wx, wy], dtype=float)
+                row_atom_pos_2d[(r_idx, int(w_idx[0]))] = np.array([wx, wy], dtype=float)
             scene.atoms.append(Atom2D(wx, wy, 0.26, "O", "HOH", role="water"))
-            scene.labels.append(TextLabel2D(wx + 0.55, wy + 0.28, w_rk.label(), font_size=7.4, role="water_res", bold=False))
+            scene.labels.append(
+                TextLabel2D(
+                    wx + 0.42,
+                    wy + 0.30,
+                    w_rk.label(),
+                    font_size=7.4,
+                    role="water_res",
+                    bold=False,
+                    align="left",
+                )
+            )
 
-    # Add cross-interface interaction lines (H-bonds, salt bridges, disulfides, metals, covalent, waters)
+    # Emit cross-interface explicit interaction lines STRICTLY within their own row (zero cross-row slashes!)
     used_lps: list[tuple[float, float]] = []
     for rec in explicit_recs:
-        if rec.atom_a not in atom_pos_2d or rec.atom_b not in atom_pos_2d:
+        target_row: int | None = None
+        for r_idx in range(len(rows)):
+            if (r_idx, rec.atom_a) in row_atom_pos_2d and (r_idx, rec.atom_b) in row_atom_pos_2d:
+                target_row = r_idx
+                break
+        if target_row is None:
             continue
-        p1, p2 = atom_pos_2d[rec.atom_a], atom_pos_2d[rec.atom_b]
-        # Place distance pill near the interface midpoint, jittered if another pill is close
+        p1 = row_atom_pos_2d[(target_row, rec.atom_a)]
+        p2 = row_atom_pos_2d[(target_row, rec.atom_b)]
         best_lp = (float(0.5 * (p1[0] + p2[0])), float(0.5 * (p1[1] + p2[1])))
         for frac in (0.50, 0.42, 0.58, 0.34, 0.66):
             cand = (float(p1[0] + frac * (p2[0] - p1[0])), float(p1[1] + frac * (p2[1] - p1[1])))
@@ -878,16 +1021,26 @@ def build_dimplot_scene(
         )
 
     for wrec in contacts.water_hbonds:
-        if wrec.atom_a in atom_pos_2d and wrec.atom_b in atom_pos_2d:
-            p1, p2 = atom_pos_2d[wrec.atom_a], atom_pos_2d[wrec.atom_b]
-            lp = (float(0.5 * (p1[0] + p2[0])), float(0.5 * (p1[1] + p2[1])))
-            scene.interaction_lines.append(
-                InteractionLine2D(float(p1[0]), float(p1[1]), float(p2[0]), float(p2[1]), kind="water_hbond", distance=wrec.distance, label_pos=lp)
-            )
+        for r_idx in range(len(rows)):
+            if (r_idx, wrec.atom_a) in row_atom_pos_2d and (r_idx, wrec.atom_b) in row_atom_pos_2d:
+                p1 = row_atom_pos_2d[(r_idx, wrec.atom_a)]
+                p2 = row_atom_pos_2d[(r_idx, wrec.atom_b)]
+                lp = (float(0.5 * (p1[0] + p2[0])), float(0.5 * (p1[1] + p2[1])))
+                scene.interaction_lines.append(
+                    InteractionLine2D(
+                        float(p1[0]),
+                        float(p1[1]),
+                        float(p2[0]),
+                        float(p2[1]),
+                        kind="water_hbond",
+                        distance=wrec.distance,
+                        label_pos=lp,
+                    )
+                )
 
     if orientation == "portrait":
         _rotate_scene_portrait(scene)
 
-    scene.normalize_bounds(margin=1.35, legend_height=2.8 if show_legend else 0.0)
     scene.metrics = compute_scene_metrics(scene, contacts, n_rows=len(rows))
+    scene.normalize_bounds(margin=1.35, legend_height=2.8 if show_legend else 0.0)
     return scene

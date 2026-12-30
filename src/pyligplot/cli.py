@@ -8,9 +8,9 @@ import sys
 from pathlib import Path
 
 from pyligplot import __version__
-from pyligplot.api import antibody, dimplot, ligplot, list_ligands
+from pyligplot.api import antibody, dimplot, ligplot
 from pyligplot.contacts import ContactParams
-from pyligplot.structure import load_structure
+from pyligplot.structure import discover_ligands, load_structure
 
 
 def _add_common_flags(p: argparse.ArgumentParser) -> None:
@@ -19,7 +19,7 @@ def _add_common_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--theme", choices=("modern", "classic"), default="modern", help="Color and typography theme (default: modern)")
     p.add_argument("--title", help="Custom diagram title")
     p.add_argument("--model", type=int, default=1, help="1-based model index (default: 1)")
-    p.add_argument("--assembly", dest="assembly_id", help="Biological assembly ID (mmCIF only)")
+    p.add_argument("--assembly", dest="assembly_id", help="Biological assembly ID (mmCIF or PDB)")
     p.add_argument("--altloc", help="Preferred alternate conformer ID (default: highest occupancy per residue)")
     p.add_argument("--sasa", action="store_true", help="Draw NACCESS-style Shrake-Rupley SASA shading halos")
     p.add_argument("--no-atom-names", action="store_true", help="Hide atom name labels")
@@ -94,6 +94,8 @@ def build_parser() -> argparse.ArgumentParser:
     # list
     p_list = sub.add_parser("list", help="Inspect chains and discovered ligands in a structure")
     p_list.add_argument("structure", help="Input structure (.pdb, .cif, .bcif)")
+    p_list.add_argument("--model", type=int, default=1, help="1-based model index (default: 1)")
+    p_list.add_argument("--assembly", dest="assembly_id", help="Biological assembly ID (mmCIF or PDB)")
     p_list.add_argument("--include-buffers", action="store_true", help="Include buffer ions and solvents")
     p_list.add_argument("--json", action="store_true", help="Output JSON")
 
@@ -105,8 +107,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "list":
-        st = load_structure(args.structure)
-        cands = list_ligands(args.structure, include_buffers=args.include_buffers)
+        st = load_structure(args.structure, model=args.model, assembly_id=args.assembly_id, compute_sasa=False)
+        cands = discover_ligands(st, include_buffers=args.include_buffers, include_metals=True)
         payload = {
             "structure": st.name,
             "protein_chains": sorted(st.protein_chains),

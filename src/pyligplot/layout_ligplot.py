@@ -6,6 +6,7 @@ import math
 from dataclasses import dataclass, field
 
 import numpy as np
+from rdkit import Chem
 from rdkit.Chem import rdDepictor
 
 from pyligplot.models import (
@@ -260,8 +261,14 @@ def flatten_residues_2d(
     if len(heavy_idx) == 1:
         pts_2d = np.zeros((1, 2), dtype=float)
     elif len(heavy_idx) <= 120:
-        mol, rd_to_struct = build_rdkit_mol_for_residues(structure, residues, smiles=smiles)
+        mol, rd_to_struct = build_rdkit_mol_for_residues(
+            structure,
+            residues,
+            smiles=smiles,
+            heavy_idx_override=heavy_idx,
+        )
         if mol is not None and mol.GetNumAtoms() == len(heavy_idx):
+            prev_cg = rdDepictor.GetPreferCoordGen()
             try:
                 rdDepictor.SetPreferCoordGen(True)
                 rdDepictor.Compute2DCoords(mol, clearConfs=True)
@@ -272,27 +279,41 @@ def flatten_residues_2d(
                     pos = conf.GetAtomPosition(r_idx)
                     raw[li] = [pos.x, pos.y]
                 if np.all(np.isfinite(raw)):
-                    # Rescale to target bond length
+                    # Always refresh bond orders from a Kekulized RDKit copy when mol has bonds
+                    if mol.GetNumBonds() > 0:
+                        kmol = Chem.Mol(mol)
+                        arom_flags = [rb.GetIsAromatic() for rb in mol.GetBonds()]
+                        try:
+                            Chem.Kekulize(kmol, clearAromaticFlags=True)
+                        except Exception:
+                            kmol = mol
+                        refreshed: list[tuple[int, int, int, str]] = []
+                        seen_rb: set[tuple[int, int]] = set()
+                        for b_idx, rb in enumerate(kmol.GetBonds()):
+                            li = struct_to_local[rd_to_struct[rb.GetBeginAtomIdx()]]
+                            lj = struct_to_local[rd_to_struct[rb.GetEndAtomIdx()]]
+                            lo, hi = (li, lj) if li < lj else (lj, li)
+                            if (lo, hi) in seen_rb:
+                                continue
+                            seen_rb.add((lo, hi))
+                            bt = rb.GetBondType()
+                            order = 2 if bt == Chem.BondType.DOUBLE else (3 if bt == Chem.BondType.TRIPLE else 1)
+                            kind = "aromatic" if arom_flags[b_idx] else "covalent"
+                            refreshed.append((lo, hi, order, kind))
+                        if refreshed:
+                            bonds = refreshed
+
                     blens = [float(np.linalg.norm(raw[i] - raw[j])) for i, j, _, _ in bonds]
                     pos_blens = [x for x in blens if x > 1e-4]
                     if pos_blens:
                         med = float(np.median(pos_blens))
                         raw *= target_bond_len / max(med, 0.2)
-                    # Check for collapsed/degenerate RDKit coords
                     if len(heavy_idx) <= 2 or float(np.ptp(raw)) > 0.2:
                         pts_2d = raw
-                        # Refresh bond orders from sanitized RDKit mol (e.g. if --smiles was supplied)
-                        if smiles:
-                            bonds = []
-                            for rb in mol.GetBonds():
-                                li = struct_to_local[rd_to_struct[rb.GetBeginAtomIdx()]]
-                                lj = struct_to_local[rd_to_struct[rb.GetEndAtomIdx()]]
-                                bt = rb.GetBondTypeAsDouble()
-                                order = 2 if bt == 2.0 else (3 if bt == 3.0 else 1)
-                                kind = "aromatic" if rb.GetIsAromatic() else "covalent"
-                                bonds.append((min(li, lj), max(li, lj), order, kind))
             except Exception:
                 pts_2d = None
+            finally:
+                rdDepictor.SetPreferCoordGen(prev_cg)
 
     if pts_2d is None:
         pts_2d = _spring_unroll_2d(coords_3d, bonds, target_bond_len=target_bond_len)
@@ -349,7 +370,6 @@ def _orient_partner_residue(
         return
 
     c_set = set(c_locals)
-    contact_center = pts[c_locals].mean(axis=0) if c_locals else np.zeros(2)
     non_contact = [i for i in range(n) if i not in c_set]
 
     best_pts = pts
@@ -531,14 +551,22 @@ def compute_scene_metrics(scene: Scene2D, contacts: ContactSummary, n_rows: int 
             if d < arc.radius * 0.72 + at.radius:
                 arc_atom_overlaps += 1
 
-    # Check non-trivial overlaps among major text labels (excluding tiny atom names)
+    # Check non-trivial overlaps among major text labels AND label-vs-atom/arc collisions
     major_boxes: list[tuple[float, float, float, float]] = []
     for lb in scene.labels:
         if lb.role in ("title", "caption"):
             continue
-        hw = lb.box_w * 0.45 if lb.box_w > 0 else len(lb.text) * lb.font_size * 0.017
-        hh = lb.box_h * 0.45 if lb.box_h > 0 else lb.font_size * 0.032
-        major_boxes.append((lb.x - hw, lb.y - hh, lb.x + hw, lb.y + hh))
+        bw = max(lb.box_w, len(lb.text) * lb.font_size * 0.032)
+        bh = max(lb.box_h, lb.font_size * 0.062)
+        if lb.align == "left":
+            x0, x1 = lb.x, lb.x + bw
+        elif lb.align == "right":
+            x0, x1 = lb.x - bw, lb.x
+        else:
+            x0, x1 = lb.x - bw * 0.5, lb.x + bw * 0.5
+        y0, y1 = lb.y - bh * 0.5, lb.y + bh * 0.5
+        major_boxes.append((x0, y0, x1, y1))
+
     label_overlaps = 0
     for i in range(len(major_boxes)):
         ax0, ay0, ax1, ay1 = major_boxes[i]
@@ -546,20 +574,38 @@ def compute_scene_metrics(scene: Scene2D, contacts: ContactSummary, n_rows: int 
             bx0, by0, bx1, by1 = major_boxes[j]
             if ax0 < bx1 and ax1 > bx0 and ay0 < by1 and ay1 > by0:
                 label_overlaps += 1
+        # Check collision with atom spheres (excluding tiny margin)
+        for at in atoms:
+            px = float(np.clip(at.x, ax0, ax1))
+            py = float(np.clip(at.y, ay0, ay1))
+            if math.hypot(at.x - px, at.y - py) < at.radius * 0.85:
+                label_overlaps += 1
+                break
+        # Check collision with hydrophobic arc bodies
+        for arc in scene.hydrophobic_arcs:
+            # Test distance to arc midpoint on concave side (not the empty convex side)
+            mid_rad = math.radians(arc.angle_deg)
+            amx = arc.cx + arc.radius * math.cos(mid_rad)
+            amy = arc.cy + arc.radius * math.sin(mid_rad)
+            px = float(np.clip(amx, ax0, ax1))
+            py = float(np.clip(amy, ay0, ay1))
+            if math.hypot(amx - px, amy - py) < 0.25:
+                label_overlaps += 1
+                break
 
-    lines = scene.interaction_lines
+    hb_lines = [ln for ln in scene.interaction_lines if ln.kind in ("hbond", "water_hbond")]
     hbond_crossings = 0
-    for i in range(len(lines)):
-        p1 = np.array([lines[i].x1, lines[i].y1])
-        p2 = np.array([lines[i].x2, lines[i].y2])
-        for j in range(i + 1, len(lines)):
-            p3 = np.array([lines[j].x1, lines[j].y1])
-            p4 = np.array([lines[j].x2, lines[j].y2])
+    for i in range(len(hb_lines)):
+        p1 = np.array([hb_lines[i].x1, hb_lines[i].y1])
+        p2 = np.array([hb_lines[i].x2, hb_lines[i].y2])
+        for j in range(i + 1, len(hb_lines)):
+            p3 = np.array([hb_lines[j].x1, hb_lines[j].y1])
+            p4 = np.array([hb_lines[j].x2, hb_lines[j].y2])
             if _segments_intersect(p1, p2, p3, p4):
                 hbond_crossings += 1
 
     hbond_bond_cuts = 0
-    for ln in lines:
+    for ln in hb_lines:
         p1 = np.array([ln.x1, ln.y1])
         p2 = np.array([ln.x2, ln.y2])
         for b in scene.bonds:
@@ -1041,7 +1087,8 @@ def build_ligplot_scene(
     for rec in contacts.explicit_residue_bonds():
         all_lines.append((rec.atom_a, rec.atom_b, rec.kind, rec.distance))
     for wrec in contacts.water_hbonds:
-        all_lines.append((wrec.atom_a, wrec.atom_b, "water_hbond", wrec.distance))
+        line_kind = "metal" if wrec.kind == "metal" else "water_hbond"
+        all_lines.append((wrec.atom_a, wrec.atom_b, line_kind, wrec.distance))
 
     for ai, aj, kind, dist in all_lines:
         if ai not in atom_pos_2d or aj not in atom_pos_2d:
@@ -1225,6 +1272,6 @@ def build_ligplot_scene(
         )
         scene.labels.append(TextLabel2D(lx, ly, lbl, font_size=11.0, role="ligand_res", bold=True, box_w=bw, box_h=bh))
 
-    scene.normalize_bounds(margin=1.4, legend_height=2.8 if show_legend else 0.0)
     scene.metrics = compute_scene_metrics(scene, contacts, n_rows=1)
+    scene.normalize_bounds(margin=1.4, legend_height=2.8 if show_legend else 0.0)
     return scene

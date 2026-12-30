@@ -304,11 +304,18 @@ class TextLabel2D:
 
 @dataclass(frozen=True)
 class CDRBracket2D:
-    """Clean bracket and loop label underneath a contiguous Antibody CDR loop group."""
+    """Clean bracket and loop label next to a contiguous Antibody CDR loop group.
+
+    Horizontal brackets span ``(x1, y1)`` to ``(x2, y1)`` with ticks pointing up (+Y)
+    and text centered below ``y1``. Vertical (portrait) brackets sit along ``x1`` from
+    ``y1`` to ``y2`` with ticks pointing left (-X) toward the antibody residues and text
+    left-aligned to the right of ``x1``.
+    """
 
     x1: float
+    y1: float
     x2: float
-    y: float
+    y2: float
     loop: CDRLoop
     label: str
     orientation: Literal["horizontal", "vertical"] = "horizontal"
@@ -356,8 +363,23 @@ class Scene2D:
     cdr_brackets: list[CDRBracket2D] = field(default_factory=list)
     show_legend: bool = True
     show_sasa_legend: bool = False
+    legend_rows: int = 1
     metrics: LayoutMetrics = field(default_factory=LayoutMetrics)
     warnings: list[str] = field(default_factory=list)
+
+    def legend_item_count(self) -> int:
+        n = 4  # bond1, bond2, hbond, hydrophobic
+        if self.metrics.n_salt_bridges > 0:
+            n += 1
+        if self.metrics.n_metal_bonds > 0:
+            n += 1
+        if self.metrics.n_covalent_bonds > 0:
+            n += 1
+        if self.metrics.n_disulfide_bonds > 0:
+            n += 1
+        if self.show_sasa_legend:
+            n += 1
+        return n
 
     def normalize_bounds(self, margin: float = 1.6, legend_height: float = 2.6) -> None:
         """Compute tight bounding box across all visual primitives plus margin and legend."""
@@ -367,6 +389,9 @@ class Scene2D:
             r = a.radius + (0.35 if a.hydrophobic_angles else 0.0)
             xs.extend((a.x - r, a.x + r))
             ys.extend((a.y - r, a.y + r))
+            if a.label_pos is not None:
+                xs.extend((a.label_pos[0] - 0.5, a.label_pos[0] + 0.5))
+                ys.extend((a.label_pos[1] - 0.3, a.label_pos[1] + 0.3))
         for b in self.bonds:
             xs.extend((b.x1, b.x2))
             ys.extend((b.y1, b.y2))
@@ -378,23 +403,47 @@ class Scene2D:
             xs.extend((d.x1, d.x2))
             ys.extend((d.y1, d.y2))
         for lb in self.labels:
-            hw = max(lb.box_w * 0.5, len(lb.text) * lb.font_size * 0.032)
-            hh = max(lb.box_h * 0.5, lb.font_size * 0.055)
-            xs.extend((lb.x - hw, lb.x + hw))
-            ys.extend((lb.y - hh, lb.y + hh))
+            w_est = max(lb.box_w, len(lb.text) * lb.font_size * 0.036)
+            h_est = max(lb.box_h, lb.font_size * 0.072)
+            if lb.align == "left":
+                xs.extend((lb.x, lb.x + w_est))
+            elif lb.align == "right":
+                xs.extend((lb.x - w_est, lb.x))
+            else:
+                xs.extend((lb.x - w_est * 0.5, lb.x + w_est * 0.5))
+            ys.extend((lb.y - h_est * 0.5, lb.y + h_est * 0.5))
         for br in self.cdr_brackets:
             if br.orientation == "horizontal":
                 xs.extend((br.x1, br.x2))
-                ys.extend((br.y - 0.9, br.y + 0.3))
+                ys.extend((br.y1 - 1.0, br.y1 + 0.35))
             else:
-                xs.extend((br.x1 - 1.2, br.x1 + 0.6))
-                ys.extend((br.y - 0.5, br.x2 + 0.5))
+                xs.extend((br.x1 - 0.4, br.x1 + 2.4))
+                ys.extend((min(br.y1, br.y2) - 0.3, max(br.y1, br.y2) + 0.3))
         if not xs:
             xs, ys = [-5.0, 5.0], [-5.0, 5.0]
-        self.xmin = float(np.min(xs)) - margin
-        self.xmax = float(np.max(xs)) + margin
-        extra_bottom = legend_height if self.show_legend else 0.0
+
+        xmin = float(np.min(xs)) - margin
+        xmax = float(np.max(xs)) + margin
+        # Guarantee enough canvas width for a clean title and non-clipping legend
+        min_w = 16.0 if self.show_legend else 8.0
+        if xmax - xmin < min_w:
+            pad = 0.5 * (min_w - (xmax - xmin))
+            xmin -= pad
+            xmax += pad
+
+        self.xmin = xmin
+        self.xmax = xmax
+        self.width = self.xmax - self.xmin
+
+        if self.show_legend:
+            cols = max(1, int((self.width - 1.2) // 4.6))
+            n_items = self.legend_item_count()
+            self.legend_rows = max(1, int(np.ceil(n_items / cols)))
+            extra_bottom = max(legend_height, 1.3 + 0.95 * self.legend_rows)
+        else:
+            self.legend_rows = 0
+            extra_bottom = 0.0
+
         self.ymin = float(np.min(ys)) - margin - extra_bottom
-        self.ymax = float(np.max(ys)) + margin + (1.4 if self.title else 0.0)
-        self.width = max(self.xmax - self.xmin, 6.0)
+        self.ymax = float(np.max(ys)) + margin + (1.5 if self.title else 0.0)
         self.height = max(self.ymax - self.ymin, 6.0)

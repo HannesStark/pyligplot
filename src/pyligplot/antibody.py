@@ -6,7 +6,6 @@ import logging
 import re
 from dataclasses import dataclass
 
-import numpy as np
 from scipy.spatial import cKDTree
 
 from pyligplot.models import CDRAnnotation, CDRLoop, CDRScheme, ResidueKey
@@ -34,60 +33,122 @@ _PRENUM_RANGES: dict[CDRScheme, dict[str, list[tuple[CDRLoop, int, int]]]] = {
     },
 }
 
-# Conserved FR3 start motifs right after Kabat H2 (typically R/K-F/V/L/I/A-T/S-I/L/M/V-S/T/A)
-_FR3_HEAVY_RE = re.compile(r"[RKQH][FVLIAMW][TSNAI][ILVMFA][STNRD]")
+# Conserved FR3 start motifs right after Kabat H2 / L2
+_FR3_HEAVY_RE = re.compile(r"[RKQ][FVLIAM][TSNA][ILVMF][STNRDKAV]")
+_FR3_LIGHT_RE = re.compile(r"[GS][VILMF][PA][DNSAE][RKH]")
+_FR2_HEAVY_LEW_RE = re.compile(r"[LVIMQ][EGQR][WFYLV]")
+_FR2_LIGHT_LIY_RE = re.compile(r"[ILVM][ILVM][IYFH]")
 
 
 @dataclass(frozen=True)
 class _VDomainHit:
     chain_type: str  # "H" or "L"
-    cys1: int  # 0-based index of conserved Cys23 in sequence
+    cys1: int  # 0-based index of conserved Cys23 in sequence (may be estimated if N-term truncated)
     trp: int  # 0-based index of conserved Trp41 (Kabat H36/L35)
     cys2: int  # 0-based index of conserved Cys104 (Kabat H92/L88)
     fr4: int  # 0-based index of conserved Trp118 / Phe118 (WGxG / FGxG)
     score: float
     is_vhh: bool = False
+    cys1_estimated: bool = False
 
 
-def _score_v_domain_candidate(seq: str, c1: int, w: int, c2: int, j: int) -> _VDomainHit | None:
+def _score_fr4_context(seq: str, j: int) -> tuple[float, float]:
+    """Score downstream FR4 J-region motif (e.g. WGQGTLVTVS / FGQGTKLEIK) for Heavy vs Light."""
+    n = len(seq)
+    h_sc = 0.0
+    l_sc = 0.0
+    tail = seq[j : min(n, j + 11)]
+    if len(tail) < 4:
+        return 0.0, 0.0
+
+    # Position j+4: strongly conserved Thr in both Heavy and Light FR4
+    if len(tail) >= 5 and tail[4] in ("T", "S"):
+        h_sc += 2.0
+        l_sc += 2.0
+    # Heavy FR4: T-[LMVIQTA]-[VLIM]-T-V-S
+    if len(tail) >= 6 and tail[5] in ("L", "M", "V", "T", "Q", "I", "S"):
+        h_sc += 1.2
+    if len(tail) >= 7 and tail[6] in ("V", "L", "I", "M"):
+        h_sc += 1.2
+    if len(tail) >= 8 and tail[7] in ("T", "S"):
+        h_sc += 1.2
+    if len(tail) >= 9 and tail[8] in ("V", "I", "L"):
+        h_sc += 1.2
+    if len(tail) >= 10 and tail[9] in ("S", "A", "T"):
+        h_sc += 0.8
+
+    # Light FR4: T-[KRQ]-[LVIM]-[EDTV]-[ILV]-[KR]
+    if len(tail) >= 6 and tail[5] in ("K", "R", "Q", "L"):
+        l_sc += 1.4
+    if len(tail) >= 7 and tail[6] in ("L", "V", "I", "M"):
+        l_sc += 1.2
+    if len(tail) >= 8 and tail[7] in ("E", "D", "T", "V"):
+        l_sc += 1.4
+    if len(tail) >= 9 and tail[8] in ("I", "L", "V"):
+        l_sc += 1.2
+    if len(tail) >= 10 and tail[9] in ("K", "R", "L"):
+        l_sc += 1.0
+    return h_sc, l_sc
+
+
+def _score_v_domain_candidate(
+    seq: str,
+    c1: int,
+    w: int,
+    c2: int,
+    j: int,
+    *,
+    cys1_estimated: bool = False,
+) -> _VDomainHit | None:
     """Score a candidate immunoglobulin V-domain quadruple (Cys23, Trp41, Cys104, W/FGxG)."""
     n = len(seq)
-    if not (8 <= w - c1 <= 26):
+    if not cys1_estimated and not (8 <= w - c1 <= 26):
         return None
-    if not (40 <= c2 - w <= 68):
+    if not (38 <= c2 - w <= 68):
         return None
-    if not (3 <= j - c2 <= 40):
+    if not (3 <= j - c2 <= 50):
         return None
     if j + 3 >= n:
         return None
 
-    # Check FR4 motif W/F-G-x-G (allow rare A/S at position +3 in engineered antibodies)
     fr4_seg = seq[j : j + 4]
-    if fr4_seg[0] not in ("W", "F") or fr4_seg[1] != "G" or fr4_seg[3] not in ("G", "A", "S"):
+    if fr4_seg[1] != "G" or fr4_seg[3] not in ("G", "A", "S"):
         return None
+
+    h_fr4_ctx, l_fr4_ctx = _score_fr4_context(seq, j)
 
     heavy_score = 0.0
     light_score = 0.0
     vhh_hint = False
 
-    # FR4 strong chain-type signal: WGxG -> Heavy/VHH, FGxG -> Light
     if fr4_seg[0] == "W":
         heavy_score += 5.0
-    else:
+    elif fr4_seg[0] == "F":
         light_score += 5.0
+    elif fr4_seg[0] in ("L", "V", "Y", "I", "H") and fr4_seg[3] == "G" and max(h_fr4_ctx, l_fr4_ctx) >= 4.0:
+        # Handle engineered/mutated FR4 starts like 1X9Q scFv (LGQGTLVTVS)
+        heavy_score += 1.8 if h_fr4_ctx >= l_fr4_ctx else 0.5
+        light_score += 1.8 if l_fr4_ctx > h_fr4_ctx else 0.5
+    else:
+        return None
+
+    heavy_score += h_fr4_ctx
+    light_score += l_fr4_ctx
+
     if fr4_seg[3] == "G":
         heavy_score += 1.5
         light_score += 1.5
 
     # FR1 around Cys23
-    fr1_pre = seq[max(0, c1 - 4) : c1]
-    if any(ch in fr1_pre for ch in ("S", "T", "V", "I", "L")):
-        heavy_score += 1.0
-        light_score += 1.0
-    if c1 >= 2 and seq[c1 - 2 : c1] in ("LS", "VS", "IS", "MS", "TS", "AS", "FS", "RS"):
-        heavy_score += 1.5
-    if c1 >= 2 and seq[c1 - 2 : c1] in ("IT", "VT", "LT", "IS", "VS", "LS"):
-        light_score += 1.0
+    if not cys1_estimated and 0 <= c1 < n:
+        fr1_pre = seq[max(0, c1 - 4) : c1]
+        if any(ch in fr1_pre for ch in ("S", "T", "V", "I", "L")):
+            heavy_score += 1.0
+            light_score += 1.0
+        if c1 >= 2 and seq[c1 - 2 : c1] in ("LS", "VS", "IS", "MS", "TS", "AS", "FS", "RS"):
+            heavy_score += 1.5
+        if c1 >= 2 and seq[c1 - 2 : c1] in ("IT", "VT", "LT", "IS", "VS", "LS"):
+            light_score += 1.0
 
     # FR2 immediately following Trp41
     fr2 = seq[w : min(n, w + 16)]
@@ -96,7 +157,7 @@ def _score_v_domain_candidate(seq: str, c1: int, w: int, c2: int, j: int) -> _VD
             heavy_score += 4.5
         if fr2[1] in ("Y", "F", "L", "H") and fr2[2] in ("Q", "K", "R", "L") and fr2[3] in ("Q", "K", "H", "R"):
             light_score += 4.5
-    if "LEW" in fr2 or "MGW" in fr2 or "VGW" in fr2 or "LGW" in fr2 or "IEW" in fr2:
+    if any(m in fr2 for m in ("LEW", "MGW", "VGW", "LGW", "IEW", "VEW")):
         heavy_score += 3.5
     if any(m in fr2 for m in ("ERE", "QRE", "KERE", "FER", "YER")):
         heavy_score += 3.0
@@ -120,12 +181,12 @@ def _score_v_domain_candidate(seq: str, c1: int, w: int, c2: int, j: int) -> _VD
     if 49 <= span_wc <= 56:
         light_score += 1.5
 
-    # Typical Trp41 - Cys23 spacing: Heavy ~13-15, Light ~11-18
-    span_cw = w - c1
-    if 11 <= span_cw <= 17:
-        heavy_score += 1.0
-    if 10 <= span_cw <= 20:
-        light_score += 1.0
+    if not cys1_estimated:
+        span_cw = w - c1
+        if 11 <= span_cw <= 17:
+            heavy_score += 1.0
+        if 10 <= span_cw <= 20:
+            light_score += 1.0
 
     # Typical Cys104 + 2 for Heavy (CAR / CAK / CTR / CAS)
     if c2 + 2 < n and seq[c2 + 1] in ("A", "T", "V", "S", "G") and seq[c2 + 2] in ("R", "K", "S", "T", "G", "H"):
@@ -136,7 +197,8 @@ def _score_v_domain_candidate(seq: str, c1: int, w: int, c2: int, j: int) -> _VD
     else:
         best_type, best_score = "L", light_score
 
-    if best_score < 11.5:
+    min_thresh = 16.5 if cys1_estimated else 13.5
+    if best_score < min_thresh:
         return None
     return _VDomainHit(
         chain_type=best_type,
@@ -146,13 +208,14 @@ def _score_v_domain_candidate(seq: str, c1: int, w: int, c2: int, j: int) -> _VD
         fr4=j,
         score=best_score,
         is_vhh=(best_type == "H" and vhh_hint),
+        cys1_estimated=cys1_estimated,
     )
 
 
 def _find_v_domains(seq: str) -> list[_VDomainHit]:
     """Locate one or two (for scFv) immunoglobulin V-domains in a protein sequence."""
     n = len(seq)
-    if n < 75:
+    if n < 65:
         return []
 
     cys_pos = [i for i, ch in enumerate(seq) if ch == "C"]
@@ -160,54 +223,236 @@ def _find_v_domains(seq: str) -> list[_VDomainHit]:
     fr4_pos = [
         i
         for i in range(n - 3)
-        if seq[i] in ("W", "F") and seq[i + 1] == "G" and seq[i + 3] in ("G", "A", "S")
+        if seq[i] in ("W", "F", "L", "V", "Y", "I", "H")
+        and seq[i + 1] == "G"
+        and seq[i + 3] in ("G", "A", "S")
     ]
-    if len(cys_pos) < 2 or not trp_pos or not fr4_pos:
+    if not trp_pos or not fr4_pos or not cys_pos:
         return []
 
     hits: list[_VDomainHit] = []
-    for c1 in cys_pos:
+    if len(cys_pos) >= 2:
+        for c1 in cys_pos:
+            for w in trp_pos:
+                if not (8 <= w - c1 <= 26):
+                    continue
+                for c2 in cys_pos:
+                    if not (38 <= c2 - w <= 68):
+                        continue
+                    for j in fr4_pos:
+                        if not (3 <= j - c2 <= 50):
+                            continue
+                        h = _score_v_domain_candidate(seq, c1, w, c2, j, cys1_estimated=False)
+                        if h is not None:
+                            hits.append(h)
+
+    # Secondary fallback for N-terminally truncated chains missing Cys23 (e.g. disordered 1..25)
+    if not hits:
         for w in trp_pos:
-            if not (8 <= w - c1 <= 26):
+            if w > 30:
                 continue
             for c2 in cys_pos:
-                if not (40 <= c2 - w <= 68):
+                if not (38 <= c2 - w <= 68):
                     continue
                 for j in fr4_pos:
-                    if not (3 <= j - c2 <= 40):
+                    if not (3 <= j - c2 <= 50):
                         continue
-                    h = _score_v_domain_candidate(seq, c1, w, c2, j)
+                    h = _score_v_domain_candidate(seq, w - 14, w, c2, j, cys1_estimated=True)
                     if h is not None:
                         hits.append(h)
 
     if not hits:
         return []
 
-    # Greedily select highest-scoring non-overlapping V-domains (handles standard Ig and scFv)
-    hits.sort(key=lambda h: (-h.score, h.cys1))
+    # Sort by highest score; break ties toward later FR4 (prevents internal WGxG in H3 truncating H3)
+    hits.sort(key=lambda h: (-h.score, -h.fr4, h.cys1))
     selected: list[_VDomainHit] = []
     for h in hits:
-        h_start = max(0, h.cys1 - 22)
-        h_end = min(n, h.fr4 + 10)
-        if all(h_end <= max(0, s.cys1 - 22) or h_start >= min(n, s.fr4 + 10) for s in selected):
+        # Use core V-domain bounds [cys1..fr4] so disordered-linker scFvs are never suppressed
+        h_core_lo = max(0, h.cys1)
+        h_core_hi = h.fr4
+        if all(h_core_hi + 2 <= max(0, s.cys1) or h_core_lo >= s.fr4 + 2 for s in selected):
             selected.append(h)
-    selected.sort(key=lambda h: h.cys1)
+    selected.sort(key=lambda h: h.trp)
     return selected
 
 
-def _find_kabat_h2_end(seq: str, w: int, c2: int) -> int:
-    """Locate the end index (inclusive) of Kabat CDR-H2 using conserved FR3 start motif."""
+def _find_heavy_h2_bounds(seq: str, w: int, c2: int) -> tuple[int, int]:
+    """Locate Kabat CDR-H2 inclusive start (pos 50) and end (pos 65) indices."""
+    # Start: normally w + 14, or 5 residues after conserved FR2 LEW/ERE motif (handles missing FR2 residues)
     h2_start = w + 14
-    # In Kabat, FR3 is 27..33 residues before Cys92 (positions 66..92 + 82A/B/C insertions)
-    search_lo = max(h2_start + 12, c2 - 36)
-    search_hi = min(c2 - 24, h2_start + 24)
+    lew_lo = max(w + 5, 0)
+    lew_hi = min(len(seq), w + 14)
+    best_lew: int | None = None
+    for m in _FR2_HEAVY_LEW_RE.finditer(seq[lew_lo:lew_hi]):
+        pos = lew_lo + m.start()
+        if best_lew is None or abs(pos - (w + 9)) < abs(best_lew - (w + 9)):
+            best_lew = pos
+    if best_lew is not None and abs(best_lew - (w + 9)) <= 3:
+        h2_start = best_lew + 5
+
+    # End: immediately before conserved FR3 start (Kabat pos 66: R/K-F/V/L/I-T/S-I/L/M/V-S/T/K)
+    # Standard Kabat FR3 (pos 66..91 + 82A/B/C insertions) is 29 residues before Cys92 (c2 - 29)
+    search_lo = max(h2_start + 13, c2 - 35)
+    search_hi = min(c2 - 23, h2_start + 23)
+    best_end: int | None = None
+    best_score = -1.0
     if search_lo < search_hi:
-        segment = seq[search_lo : search_hi + 5]
-        m = _FR3_HEAVY_RE.search(segment)
-        if m is not None:
-            return search_lo + m.start() - 1
-    # Standard default: 32 residues before Cys92 (positions 66..92 + 3 insertions)
-    return max(h2_start + 14, min(h2_start + 19, c2 - 32 - 1))
+        segment = seq[search_lo : min(len(seq), search_hi + 5)]
+        for m in _FR3_HEAVY_RE.finditer(segment):
+            fr3_start = search_lo + m.start()
+            h2_len = fr3_start - h2_start
+            if not (14 <= h2_len <= 22):
+                continue
+            cand_seg = seq[fr3_start : fr3_start + 5]
+            sc = 10.0 - 0.35 * abs((c2 - fr3_start) - 29)
+            if cand_seg[0] in ("R", "K"):
+                sc += 2.0
+            if cand_seg[1] in ("F", "V", "L", "I"):
+                sc += 1.5
+            if cand_seg[2] in ("T", "S"):
+                sc += 1.5
+            if cand_seg[4] in ("S", "T"):
+                sc += 1.0
+            if fr3_start >= 2 and seq[fr3_start - 2] in ("K", "Q", "R", "E", "D", "N"):
+                sc += 1.0
+            if sc > best_score:
+                best_score = sc
+                best_end = fr3_start - 1
+
+    if best_end is not None:
+        return h2_start, best_end
+
+    # Fallback: 29 residues of FR3 before Cys92 -> h2_end = c2 - 30 (clamped to 16..19 aa H2)
+    return h2_start, max(h2_start + 15, min(h2_start + 19, c2 - 30))
+
+
+def _find_light_l2_bounds(seq: str, w: int, c2: int) -> tuple[int, int]:
+    """Locate Kabat CDR-L2 inclusive start (pos 50) and end (pos 56) indices."""
+    l2_start = w + 15
+    liy_lo = max(w + 7, 0)
+    liy_hi = min(len(seq), w + 15)
+    best_liy: int | None = None
+    for m in _FR2_LIGHT_LIY_RE.finditer(seq[liy_lo:liy_hi]):
+        pos = liy_lo + m.start()
+        if best_liy is None or abs(pos - (w + 11)) < abs(best_liy - (w + 11)):
+            best_liy = pos
+    if best_liy is not None and abs(best_liy - (w + 11)) <= 3:
+        l2_start = best_liy + 4
+
+    # Search conserved FR3 G[VI]P[DSA]R motif after L2 (supports variable-length lambda L2!)
+    search_lo = l2_start + 6
+    search_hi = min(c2 - 24, l2_start + 13)
+    if search_lo < search_hi:
+        segment = seq[search_lo : min(len(seq), search_hi + 5)]
+        best_fr3: int | None = None
+        for m in _FR3_LIGHT_RE.finditer(segment):
+            pos = search_lo + m.start()
+            if best_fr3 is None or abs((pos - l2_start) - 7) < abs((best_fr3 - l2_start) - 7):
+                best_fr3 = pos
+        if best_fr3 is not None:
+            return l2_start, best_fr3 - 1
+    return l2_start, l2_start + 6
+
+
+def _ins_letters(count: int) -> list[str]:
+    """Generate insertion code suffixes A, B, ..., Z, AA, AB, ..."""
+    out: list[str] = []
+    for k in range(count):
+        if k < 26:
+            out.append(chr(ord("A") + k))
+        else:
+            q, r = divmod(k - 26, 26)
+            out.append(chr(ord("A") + q) + chr(ord("A") + r))
+    return out
+
+
+def _number_interval_imgt(lo: int, hi: int, start_num: int, end_num: int) -> dict[int, str]:
+    """Assign IMGT symmetric gapped/inserted numbers across [lo..hi] inclusive."""
+    length = hi - lo + 1
+    if length <= 0:
+        return {}
+    capacity = end_num - start_num + 1
+    if length <= capacity:
+        left_n = (length + 1) // 2
+        right_n = length - left_n
+        mapping: dict[int, str] = {}
+        for k in range(left_n):
+            mapping[lo + k] = str(start_num + k)
+        for k in range(right_n):
+            mapping[hi - right_n + 1 + k] = str(end_num - right_n + 1 + k)
+        return mapping
+
+    extra = length - capacity
+    mid_left = start_num + (capacity // 2) - 1
+    left_count = mid_left - start_num + 1
+    ins_left = (extra + 1) // 2
+    ins_right = extra - ins_left
+    mapping = {}
+    idx = lo
+    for num in range(start_num, mid_left + 1):
+        mapping[idx] = str(num)
+        idx += 1
+    for code in _ins_letters(ins_left):
+        mapping[idx] = f"{mid_left}{code}"
+        idx += 1
+    for code in reversed(_ins_letters(ins_right)):
+        mapping[idx] = f"{mid_left + 1}{code}"
+        idx += 1
+    for num in range(mid_left + 1, end_num + 1):
+        if idx <= hi:
+            mapping[idx] = str(num)
+            idx += 1
+    return mapping
+
+
+def _number_interval_kabat(
+    lo: int,
+    hi: int,
+    start_num: int,
+    end_num: int,
+    ins_after: int,
+) -> dict[int, str]:
+    """Assign Kabat/Chothia numbers across [lo..hi] inclusive with insertions after ins_after."""
+    length = hi - lo + 1
+    if length <= 0:
+        return {}
+    capacity = end_num - start_num + 1
+    mapping: dict[int, str] = {}
+    if length <= capacity:
+        # Fill prefix up to ins_after, then anchor suffix to end_num
+        prefix_cap = ins_after - start_num + 1
+        suffix_cap = end_num - ins_after
+        if length <= prefix_cap:
+            for k in range(length):
+                mapping[lo + k] = str(start_num + k)
+            return mapping
+        pre_n = min(prefix_cap, length)
+        suf_n = length - pre_n
+        # Prefer keeping suffix anchored at end_num when shorter than capacity
+        if suf_n < suffix_cap and pre_n == prefix_cap:
+            for k in range(pre_n):
+                mapping[lo + k] = str(start_num + k)
+            for k in range(suf_n):
+                mapping[lo + pre_n + k] = str(end_num - suf_n + 1 + k)
+        else:
+            for k in range(length):
+                mapping[lo + k] = str(start_num + k)
+        return mapping
+
+    extra = length - capacity
+    idx = lo
+    for num in range(start_num, ins_after + 1):
+        mapping[idx] = str(num)
+        idx += 1
+    for code in _ins_letters(extra):
+        mapping[idx] = f"{ins_after}{code}"
+        idx += 1
+    for num in range(ins_after + 1, end_num + 1):
+        if idx <= hi:
+            mapping[idx] = str(num)
+            idx += 1
+    return mapping
 
 
 def _assign_domain_cdrs(
@@ -216,65 +461,155 @@ def _assign_domain_cdrs(
     hit: _VDomainHit,
     scheme: CDRScheme,
 ) -> tuple[dict[ResidueKey, CDRLoop], dict[ResidueKey, str]]:
-    """Map V-domain sequence positions to CDR loop labels and scheme numbers."""
+    """Map V-domain sequence positions to canonical CDR loops and real scheme numbers."""
     n = len(residues)
     c1, w, c2, j = hit.cys1, hit.trp, hit.cys2, hit.fr4
     ctype = hit.chain_type
 
+    dom_start = max(0, (c1 if c1 >= 0 else 0) - 22)
+    dom_end = min(n - 1, j + 11)
+
     if ctype == "H":
+        h2_start, kabat_h2_end = _find_heavy_h2_bounds(seq, w, c2)
         if scheme == "kabat":
-            h2_end = _find_kabat_h2_end(seq, w, c2)
             bounds: list[tuple[CDRLoop, int, int]] = [
                 ("H1", c1 + 9, w - 1),
-                ("H2", w + 14, h2_end),
+                ("H2", h2_start, kabat_h2_end),
                 ("H3", c2 + 3, j - 1),
             ]
         elif scheme == "chothia":
-            h2_end = min(w + 21, _find_kabat_h2_end(seq, w, c2) - 8)
+            # Canonical Chothia H2 = Kabat 52..56 -> end = kabat_h2_end - 9
             bounds = [
                 ("H1", c1 + 4, w - 4),
-                ("H2", w + 16, max(w + 20, h2_end)),
+                ("H2", h2_start + 2, max(h2_start + 2, kabat_h2_end - 9)),
                 ("H3", c2 + 3, j - 1),
             ]
         elif scheme == "imgt":
-            h2_end = min(w + 23, _find_kabat_h2_end(seq, w, c2) - 6)
+            # Canonical IMGT H2 = Kabat 51..57 (IMGT 56..65) -> end = kabat_h2_end - 8
             bounds = [
                 ("H1", c1 + 4, w - 3),
-                ("H2", w + 15, max(w + 21, h2_end)),
+                ("H2", h2_start + 1, max(h2_start + 1, kabat_h2_end - 8)),
                 ("H3", c2 + 1, j - 1),
             ]
         else:  # north
-            h2_end = min(w + 23, _find_kabat_h2_end(seq, w, c2) - 6)
+            # Canonical North H2 = Kabat 50..58 -> end = kabat_h2_end - 7
             bounds = [
                 ("H1", c1 + 1, w - 1),
-                ("H2", w + 14, max(w + 21, h2_end)),
+                ("H2", h2_start, max(h2_start, kabat_h2_end - 7)),
                 ("H3", c2 + 1, j - 1),
             ]
+
+        idx_to_num: dict[int, str] = {}
+        if scheme == "imgt":
+            # IMGT anchors: Cys23, Trp41, Cys104, Trp118
+            for idx in range(dom_start, min(c1, n)):
+                idx_to_num[idx] = str(23 - (c1 - idx))
+            if 0 <= c1 < n:
+                idx_to_num[c1] = "23"
+            for k in range(1, 4):
+                if 0 <= c1 + k < w:
+                    idx_to_num[c1 + k] = str(23 + k)
+            idx_to_num.update(_number_interval_imgt(max(0, c1 + 4), w - 3, 27, 38))
+            if w - 2 >= 0:
+                idx_to_num[w - 2] = "39"
+            if w - 1 >= 0:
+                idx_to_num[w - 1] = "40"
+            idx_to_num[w] = "41"
+            idx_to_num.update(_number_interval_kabat(w + 1, h2_start, 42, 55, 55))
+            imgt_h2_end = max(h2_start + 1, kabat_h2_end - 8)
+            idx_to_num.update(_number_interval_imgt(h2_start + 1, imgt_h2_end, 56, 65))
+            idx_to_num.update(_number_interval_kabat(imgt_h2_end + 1, c2 - 1, 66, 103, 85))
+            idx_to_num[c2] = "104"
+            idx_to_num.update(_number_interval_imgt(c2 + 1, j - 1, 105, 117))
+            for idx in range(j, dom_end + 1):
+                idx_to_num[idx] = str(118 + (idx - j))
+        else:
+            # Kabat / Chothia / North Heavy numbering anchors: Cys22, Trp36, Cys92, Trp103
+            for idx in range(dom_start, min(c1, n)):
+                idx_to_num[idx] = str(22 - (c1 - idx))
+            if 0 <= c1 < n:
+                idx_to_num[c1] = "22"
+            h1_ins = 31 if scheme == "chothia" else 35
+            for k in range(1, 9):
+                if 0 <= c1 + k < w:
+                    idx_to_num[c1 + k] = str(22 + k)
+            idx_to_num.update(_number_interval_kabat(max(0, c1 + 9), w - 1, 31, 35, h1_ins))
+            idx_to_num[w] = "36"
+            idx_to_num.update(_number_interval_kabat(w + 1, h2_start - 1, 37, 49, 49))
+            idx_to_num.update(_number_interval_kabat(h2_start, kabat_h2_end, 50, 65, 52))
+            idx_to_num.update(_number_interval_kabat(kabat_h2_end + 1, c2 - 1, 66, 91, 82))
+            idx_to_num[c2] = "92"
+            if c2 + 1 < j:
+                idx_to_num[c2 + 1] = "93"
+            if c2 + 2 < j:
+                idx_to_num[c2 + 2] = "94"
+            idx_to_num.update(_number_interval_kabat(c2 + 3, j - 1, 95, 102, 100))
+            for idx in range(j, dom_end + 1):
+                idx_to_num[idx] = str(103 + (idx - j))
     else:
+        l2_start, kabat_l2_end = _find_light_l2_bounds(seq, w, c2)
         if scheme in ("kabat", "chothia"):
             bounds = [
                 ("L1", c1 + 1, w - 1),
-                ("L2", w + 15, w + 21),
+                ("L2", l2_start, kabat_l2_end),
                 ("L3", c2 + 1, j - 1),
             ]
         elif scheme == "imgt":
+            # IMGT L2 = Kabat 50..52 (3 aa for kappa, up to 7 aa for variable-length lambda L2)
             bounds = [
                 ("L1", c1 + 4, w - 3),
-                ("L2", w + 15, w + 17),
+                ("L2", l2_start, max(l2_start + 2, kabat_l2_end - 4)),
                 ("L3", c2 + 1, j - 1),
             ]
         else:  # north
             bounds = [
                 ("L1", c1 + 1, w - 1),
-                ("L2", w + 14, w + 21),
+                ("L2", l2_start - 1, kabat_l2_end),
                 ("L3", c2 + 1, j - 1),
             ]
 
-    dom_start = max(0, c1 - 22)
-    dom_end = min(n - 1, j + 11)
+        idx_to_num = {}
+        if scheme == "imgt":
+            for idx in range(dom_start, min(c1, n)):
+                idx_to_num[idx] = str(23 - (c1 - idx))
+            if 0 <= c1 < n:
+                idx_to_num[c1] = "23"
+            for k in range(1, 4):
+                if 0 <= c1 + k < w:
+                    idx_to_num[c1 + k] = str(23 + k)
+            idx_to_num.update(_number_interval_imgt(max(0, c1 + 4), w - 3, 27, 38))
+            if w - 2 >= 0:
+                idx_to_num[w - 2] = "39"
+            if w - 1 >= 0:
+                idx_to_num[w - 1] = "40"
+            idx_to_num[w] = "41"
+            idx_to_num.update(_number_interval_kabat(w + 1, l2_start - 1, 42, 55, 55))
+            imgt_l2_end = max(l2_start + 2, kabat_l2_end - 4)
+            idx_to_num.update(_number_interval_imgt(l2_start, imgt_l2_end, 56, 65))
+            idx_to_num.update(_number_interval_kabat(imgt_l2_end + 1, c2 - 1, 66, 103, 85))
+            idx_to_num[c2] = "104"
+            idx_to_num.update(_number_interval_imgt(c2 + 1, j - 1, 105, 117))
+            for idx in range(j, dom_end + 1):
+                idx_to_num[idx] = str(118 + (idx - j))
+        else:
+            # Kabat / Chothia / North Light numbering anchors: Cys23, Trp35, Cys88, Phe98
+            for idx in range(dom_start, min(c1, n)):
+                idx_to_num[idx] = str(23 - (c1 - idx))
+            if 0 <= c1 < n:
+                idx_to_num[c1] = "23"
+            l1_ins = 30 if scheme == "chothia" else 27
+            idx_to_num.update(_number_interval_kabat(max(0, c1 + 1), w - 1, 24, 34, l1_ins))
+            idx_to_num[w] = "35"
+            idx_to_num.update(_number_interval_kabat(w + 1, l2_start - 1, 36, 49, 49))
+            idx_to_num.update(_number_interval_kabat(l2_start, kabat_l2_end, 50, 56, 54))
+            idx_to_num.update(_number_interval_kabat(kabat_l2_end + 1, c2 - 1, 57, 87, 80))
+            idx_to_num[c2] = "88"
+            idx_to_num.update(_number_interval_kabat(c2 + 1, j - 1, 89, 97, 95))
+            for idx in range(j, dom_end + 1):
+                idx_to_num[idx] = str(98 + (idx - j))
+
     loop_map: dict[ResidueKey, CDRLoop] = {}
     num_map: dict[ResidueKey, str] = {}
-
     for idx in range(dom_start, dom_end + 1):
         rk = residues[idx]
         assigned: CDRLoop = "FR"
@@ -283,7 +618,7 @@ def _assign_domain_cdrs(
                 assigned = loop_name
                 break
         loop_map[rk] = assigned
-        num_map[rk] = f"{rk.res_id}{rk.ins_code}"
+        num_map[rk] = idx_to_num.get(idx, f"{rk.res_id}{rk.ins_code}")
 
     return loop_map, num_map
 
@@ -301,8 +636,17 @@ def annotate_antibody_chain(
     if not residues:
         return None
 
+    seq = "".join(structure.residue_one_letter(rk) for rk in residues)
+
     if pre_numbered:
-        ctype = forced_type or ("H" if chain_id.upper().startswith("H") else "L")
+        if forced_type in ("H", "L", "VHH"):
+            ctype = forced_type
+        else:
+            # Classify chain type via sequence anchors even in pre-numbered mode
+            hits = _find_v_domains(seq)
+            if not hits:
+                return None
+            ctype = "H" if hits[0].chain_type == "H" else "L"
         ranges = _PRENUM_RANGES[scheme]["H" if ctype in ("H", "VHH") else "L"]
         loop_map: dict[ResidueKey, CDRLoop] = {}
         num_map: dict[ResidueKey, str] = {}
@@ -324,11 +668,9 @@ def annotate_antibody_chain(
             method="pre_numbered",
         )
 
-    seq = "".join(structure.residue_one_letter(rk) for rk in residues)
     hits = _find_v_domains(seq)
     if not hits:
         if forced_type in ("H", "L", "VHH"):
-            # Fallback to pre-numbered boundaries if user explicitly specified this chain as H/L
             logger.warning(
                 "Could not locate conserved Ig anchors in chain %s; falling back to pre-numbered %s ranges.",
                 chain_id,
@@ -346,7 +688,14 @@ def annotate_antibody_chain(
         eff_hit = hit
         if forced_type in ("H", "L") and len(hits) == 1:
             eff_hit = _VDomainHit(
-                forced_type, hit.cys1, hit.trp, hit.cys2, hit.fr4, hit.score, hit.is_vhh
+                forced_type,
+                hit.cys1,
+                hit.trp,
+                hit.cys2,
+                hit.fr4,
+                hit.score,
+                hit.is_vhh,
+                hit.cys1_estimated,
             )
         lmap, nmap = _assign_domain_cdrs(residues, seq, eff_hit, scheme)
         combined_loops.update(lmap)
@@ -392,39 +741,72 @@ def detect_antibody_antigen(
     scheme: CDRScheme = "kabat",
     pre_numbered: bool = False,
 ) -> tuple[list[CDRAnnotation], list[str]]:
-    """Detect antibody chain(s) (Fab H+L, VHH nanobody, or scFv) and all contacting antigen chains.
-
-    Supports multi-chain antigens, multi-character mmCIF chain IDs, VHH nanobodies, and
-    dual-domain scFv constructs without splitting paired Fab H+L chains across separate views.
-    """
+    """Detect antibody chain(s) (Fab H+L, VHH nanobody, or scFv) and all contacting antigen chains."""
     all_poly = sorted(structure.polymer_chains)
+    all_poly_set = set(all_poly)
     annotations: list[CDRAnnotation] = []
     ab_chains: list[str] = []
 
+    requested_ag: list[str] = []
+    if antigen:
+        missing_ag = [c for c in antigen if c not in all_poly_set]
+        if missing_ag:
+            raise ValueError(
+                f"Antigen chain(s) {missing_ag} not found among polymer chains {all_poly} in {structure.name}."
+            )
+        requested_ag = list(dict.fromkeys(antigen))
+
     if heavy is not None or light is not None:
         if heavy is not None:
+            if heavy not in all_poly_set:
+                raise ValueError(
+                    f"Heavy chain {heavy!r} not found among polymer chains {all_poly} in {structure.name}."
+                )
             ann_h = annotate_antibody_chain(
                 structure, heavy, scheme=scheme, forced_type="H", pre_numbered=pre_numbered
             )
-            if ann_h is not None:
-                annotations.append(ann_h)
-                ab_chains.append(heavy)
+            if ann_h is None:
+                raise ValueError(f"Heavy chain {heavy!r} has no polymer residues in {structure.name}.")
+            annotations.append(ann_h)
+            ab_chains.append(heavy)
         if light is not None:
+            if light not in all_poly_set:
+                raise ValueError(
+                    f"Light chain {light!r} not found among polymer chains {all_poly} in {structure.name}."
+                )
             ann_l = annotate_antibody_chain(
                 structure, light, scheme=scheme, forced_type="L", pre_numbered=pre_numbered
             )
-            if ann_l is not None:
-                annotations.append(ann_l)
-                ab_chains.append(light)
+            if ann_l is None:
+                raise ValueError(f"Light chain {light!r} has no polymer residues in {structure.name}.")
+            annotations.append(ann_l)
+            ab_chains.append(light)
     else:
-        # Auto-classify all protein chains
+        # Auto-classify all protein chains (excluding explicitly requested antigen chains)
+        requested_ag_set = set(requested_ag)
         detected_h: list[CDRAnnotation] = []
         detected_l: list[CDRAnnotation] = []
         detected_scfv: list[CDRAnnotation] = []
         for ch in sorted(structure.protein_chains):
-            ann = annotate_antibody_chain(structure, ch, scheme=scheme, pre_numbered=pre_numbered)
-            if ann is None:
+            if ch in requested_ag_set:
                 continue
+            # Always run sequence V-domain detection first to classify chain identity reliably
+            seq_ann = annotate_antibody_chain(structure, ch, scheme=scheme, pre_numbered=False)
+            if seq_ann is None:
+                continue
+            if pre_numbered and seq_ann.chain_type in ("H", "L", "VHH"):
+                ann = annotate_antibody_chain(
+                    structure,
+                    ch,
+                    scheme=scheme,
+                    forced_type=seq_ann.chain_type,
+                    pre_numbered=True,
+                )
+                if ann is None:
+                    continue
+            else:
+                ann = seq_ann
+
             if ann.chain_type == "scFv":
                 detected_scfv.append(ann)
             elif ann.chain_type in ("H", "VHH"):
@@ -432,41 +814,65 @@ def detect_antibody_antigen(
             elif ann.chain_type == "L":
                 detected_l.append(ann)
 
-        if detected_h:
-            # Prefer chain named 'H' if present, else the first heavy chain that contacts a non-Ab chain
-            non_ab = [c for c in all_poly if c not in {a.chain_id for a in detected_h + detected_l + detected_scfv}]
-            best_h = detected_h[0]
-            best_score = (-1, 0)
-            for ah in detected_h:
-                ag_contacts = sum(_chain_contact_count(structure, ah.chain_id, ag) for ag in non_ab)
-                score = (1 if ag_contacts > 0 else 0, 1 if ah.chain_id == "H" else 0, ag_contacts)
-                if score[:2] > best_score or (score[:2] == best_score and ag_contacts > 0):
-                    best_h = ah
-                    best_score = score[:2]
-            annotations.append(best_h)
-            ab_chains.append(best_h.chain_id)
+        all_ab_ids = {a.chain_id for a in detected_h + detected_l + detected_scfv}
+        target_ag = requested_ag if requested_ag else [c for c in all_poly if c not in all_ab_ids]
 
-            # Pair best_h with its closest interacting Light chain (1-to-1 Fab pairing)
-            if detected_l and best_h.chain_type != "VHH":
-                best_l = max(detected_l, key=lambda al: _chain_contact_count(structure, best_h.chain_id, al.chain_id))
-                if _chain_contact_count(structure, best_h.chain_id, best_l.chain_id) > 0:
-                    annotations.append(best_l)
-                    ab_chains.append(best_l.chain_id)
+        if detected_h:
+            # Pair each heavy chain with its closest light chain and pick the Fab with most antigen contacts
+            best_pair: tuple[CDRAnnotation, CDRAnnotation | None] | None = None
+            best_score: tuple[int, int, int] = (-1, -1, -1)
+            for ah in detected_h:
+                paired_l: CDRAnnotation | None = None
+                if detected_l and ah.chain_type != "VHH":
+                    cand_l = max(
+                        detected_l,
+                        key=lambda al: _chain_contact_count(structure, ah.chain_id, al.chain_id),
+                    )
+                    if _chain_contact_count(structure, ah.chain_id, cand_l.chain_id) > 0:
+                        paired_l = cand_l
+                h_contacts = sum(_chain_contact_count(structure, ah.chain_id, ag) for ag in target_ag)
+                l_contacts = (
+                    sum(_chain_contact_count(structure, paired_l.chain_id, ag) for ag in target_ag)
+                    if paired_l is not None
+                    else 0
+                )
+                total_contacts = h_contacts + l_contacts
+                score = (1 if total_contacts > 0 else 0, total_contacts, 1 if ah.chain_id == "H" else 0)
+                if score > best_score:
+                    best_score = score
+                    best_pair = (ah, paired_l)
+
+            assert best_pair is not None
+            annotations.append(best_pair[0])
+            ab_chains.append(best_pair[0].chain_id)
+            if best_pair[1] is not None:
+                annotations.append(best_pair[1])
+                ab_chains.append(best_pair[1].chain_id)
         elif detected_scfv:
-            annotations.append(detected_scfv[0])
-            ab_chains.append(detected_scfv[0].chain_id)
+            best_scfv = max(
+                detected_scfv,
+                key=lambda a: sum(_chain_contact_count(structure, a.chain_id, ag) for ag in target_ag),
+            )
+            annotations.append(best_scfv)
+            ab_chains.append(best_scfv.chain_id)
         elif detected_l:
-            annotations.append(detected_l[0])
-            ab_chains.append(detected_l[0].chain_id)
+            best_l = max(
+                detected_l,
+                key=lambda a: sum(_chain_contact_count(structure, a.chain_id, ag) for ag in target_ag),
+            )
+            annotations.append(best_l)
+            ab_chains.append(best_l.chain_id)
         else:
             raise ValueError(
                 f"Could not auto-detect antibody chains in {structure.name}; pass --heavy / --light explicitly."
             )
 
-    if antigen:
-        ag_chains = [c for c in antigen if c in all_poly and c not in ab_chains]
+    if not annotations:
+        raise ValueError(f"No antibody chains selected in {structure.name}.")
+
+    if requested_ag:
+        ag_chains = [c for c in requested_ag if c not in ab_chains]
     else:
-        # Find ALL non-antibody polymer chains (protein OR nucleic acid) contacting the selected antibody
         other_ab: set[str] = set(ab_chains)
         for ch in sorted(structure.protein_chains):
             if ch not in other_ab:
