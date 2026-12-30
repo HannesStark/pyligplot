@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>pyligplot — 2D Molecular Interaction Diagrams</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-name">pyligplot</span>
+      <span class="brand-sub">LIGPLOT · DIMPLOT · Antibody</span>
+    </div>
+    <div class="topbar-right">
+      <span class="engine-status" id="engineStatus">
+        <span class="status-dot busy" id="statusDot"></span>
+        <span id="statusText">Initializing...</span>
+      </span>
+      <span>Runs locally in your browser</span>
+      <a href="https://github.com/HannesStark/pyligplot" target="_blank" rel="noopener">GitHub</a>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <aside class="sidebar">
+      <!-- 1. Structure Input -->
+      <section class="section">
+        <div class="section-label">Structure</div>
+        <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Upload structure file">
+          <div class="dropzone-title">Drop .cif or .pdb file, or click to upload</div>
+          <div class="dropzone-hint">.cif · .cif.gz · .pdb · .pdb.gz</div>
+          <div class="file-loaded hidden" id="fileLoadedName"></div>
+          <input type="file" id="structureInput" class="hidden" accept=".cif,.mmcif,.pdb,.ent,.gz">
+        </div>
+
+        <div class="row-inline">
+          <input type="text" id="pdbIdInput" class="mono" placeholder="RCSB PDB ID (e.g. 1A95)" maxlength="8" autocomplete="off">
+          <button type="button" class="btn" id="fetchPdbBtn">Fetch</button>
+        </div>
+
+        <div class="examples">
+          <span>Examples:</span>
+          <button type="button" class="chip" data-example="1A95" data-mode="ligplot" data-sasa="1">1A95</button>
+          <button type="button" class="chip" data-example="3TMN" data-mode="ligplot">3TMN</button>
+          <button type="button" class="chip" data-example="4HHB" data-mode="ligplot">4HHB</button>
+          <button type="button" class="chip" data-example="4EPE" data-mode="dimplot">4EPE</button>
+          <button type="button" class="chip" data-example="1BJ1" data-mode="antibody">1BJ1</button>
+        </div>
+      </section>
+
+      <!-- 2. Mode Switcher -->
+      <section class="section">
+        <div class="section-label">Mode</div>
+        <div class="segmented" role="tablist">
+          <button type="button" class="seg-btn active" data-mode="ligplot" role="tab" aria-selected="true">LIGPLOT</button>
+          <button type="button" class="seg-btn" data-mode="dimplot" role="tab" aria-selected="false">DIMPLOT</button>
+          <button type="button" class="seg-btn" data-mode="antibody" role="tab" aria-selected="false">Antibody</button>
+        </div>
+      </section>
+
+      <!-- 3A. LIGPLOT controls -->
+      <section class="section" id="panelLigplot">
+        <div class="field">
+          <label for="ligandSelect">Ligand</label>
+          <select id="ligandSelect" class="mono">
+            <option value="">Auto-detect</option>
+          </select>
+        </div>
+
+        <label class="check-row">
+          <input type="checkbox" id="showBuffersCheck">
+          <span>List buffer ions &amp; solvents</span>
+        </label>
+
+        <div class="field">
+          <label>External docked ligand (optional)</label>
+          <div class="file-btn-wrap">
+            <button type="button" class="btn btn-sm" id="ligFileBtn">Choose file</button>
+            <span class="file-name-inline" id="ligFileName">None (.sdf, .mol, .mol2, .pdb)</span>
+            <button type="button" class="btn btn-sm hidden" id="clearLigFileBtn">&times;</button>
+            <input type="file" id="ligFileInput" class="hidden" accept=".sdf,.mol,.mol2,.pdb,.cif">
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="smilesInput">Ligand SMILES (optional bond orders)</label>
+          <input type="text" id="smilesInput" class="mono" placeholder="e.g. c1ccccc1O" autocomplete="off">
+        </div>
+
+        <label class="check-row">
+          <input type="checkbox" id="sasaCheck">
+          <span>NACCESS-style SASA shading</span>
+        </label>
+
+        <label class="check-row">
+          <input type="checkbox" id="truncateCofactorsCheck" checked>
+          <span>Truncate large adjacent cofactors</span>
+        </label>
+      </section>
+
+      <!-- 3B. DIMPLOT controls -->
+      <section class="section hidden" id="panelDimplot">
+        <div class="field">
+          <label for="domain1Input">Domain 1 (chain or ranges)</label>
+          <input type="text" id="domain1Input" class="mono" placeholder="e.g. A or 1-136:A,338-371:A">
+        </div>
+
+        <div class="field">
+          <label for="domain2Input">Domain 2 (chain or ranges)</label>
+          <input type="text" id="domain2Input" class="mono" placeholder="e.g. C or B,D">
+        </div>
+
+        <div class="field" id="dimChainsWrap">
+          <div class="muted-note" id="dimChainsNote">Chains appear here after loading a structure.</div>
+          <div class="chain-chips" id="dimChainChips"></div>
+        </div>
+
+        <div class="field-grid">
+          <div class="field">
+            <label for="dimOrientation">Orientation</label>
+            <select id="dimOrientation">
+              <option value="landscape">Landscape</option>
+              <option value="portrait">Portrait</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="dimMaxRow">Max / row</label>
+            <input type="number" id="dimMaxRow" value="10" min="3" max="30">
+          </div>
+        </div>
+
+        <label class="check-row">
+          <input type="checkbox" id="seqOrderCheck">
+          <span>Preserve sequence order (Domain 2)</span>
+        </label>
+
+        <label class="check-row">
+          <input type="checkbox" id="sasaCheckDim">
+          <span>SASA shading</span>
+        </label>
+      </section>
+
+      <!-- 3C. Antibody controls -->
+      <section class="section hidden" id="panelAntibody">
+        <div class="field-grid">
+          <div class="field">
+            <label for="abScheme">CDR scheme</label>
+            <select id="abScheme">
+              <option value="kabat">Kabat</option>
+              <option value="chothia">Chothia</option>
+              <option value="imgt">IMGT</option>
+              <option value="north">North</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="abOrientation">Orientation</label>
+            <select id="abOrientation">
+              <option value="landscape">Landscape</option>
+              <option value="portrait">Portrait</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field-grid">
+          <div class="field">
+            <label for="abHeavy">Heavy chain</label>
+            <select id="abHeavy" class="mono">
+              <option value="">Auto</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="abLight">Light chain</label>
+            <select id="abLight" class="mono">
+              <option value="">Auto</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field-grid">
+          <div class="field">
+            <label for="abAntigen">Antigen chain(s)</label>
+            <input type="text" id="abAntigen" class="mono" placeholder="Auto (e.g. W or C,D)">
+          </div>
+          <div class="field">
+            <label for="abMaxRow">Max / row</label>
+            <input type="number" id="abMaxRow" value="10" min="3" max="30">
+          </div>
+        </div>
+
+        <label class="check-row">
+          <input type="checkbox" id="abPreNumbered">
+          <span>Pre-numbered PDB residues</span>
+        </label>
+
+        <label class="check-row">
+          <input type="checkbox" id="sasaCheckAb">
+          <span>SASA shading</span>
+        </label>
+
+        <div class="muted-note" id="abHintNote"></div>
+      </section>
+
+      <!-- 4. Collapsible Advanced Options -->
+      <details class="advanced">
+        <summary>Options</summary>
+        <div class="advanced-body">
+          <div class="field-grid">
+            <div class="field">
+              <label for="themeSelect">Theme</label>
+              <select id="themeSelect">
+                <option value="modern">Modern</option>
+                <option value="classic">Classic LigPlot+</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="nonbondedSelect">Non-bonded</label>
+              <select id="nonbondedSelect">
+                <option value="hbplus">HBPLUS</option>
+                <option value="apolar">Apolar only</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="field-grid">
+            <div class="field">
+              <label for="hbMaxInput">H-bond D-A (&Aring;)</label>
+              <input type="number" id="hbMaxInput" value="3.35" step="0.05" min="2.0" max="4.5">
+            </div>
+            <div class="field">
+              <label for="haMaxInput">H-bond H-A (&Aring;)</label>
+              <input type="number" id="haMaxInput" value="2.70" step="0.05" min="1.5" max="4.0">
+            </div>
+          </div>
+
+          <div class="field-grid">
+            <div class="field">
+              <label for="nbMaxInput">Hydrophobic (&Aring;)</label>
+              <input type="number" id="nbMaxInput" value="3.90" step="0.05" min="2.5" max="5.5">
+            </div>
+            <div class="field">
+              <label for="modelInput">Model</label>
+              <input type="number" id="modelInput" value="1" min="1" max="999">
+            </div>
+          </div>
+
+          <div class="field-grid">
+            <div class="field">
+              <label for="assemblyInput">Assembly ID</label>
+              <input type="text" id="assemblyInput" class="mono" placeholder="ASU (blank) or 1">
+            </div>
+            <div class="field">
+              <label for="altlocInput">Altloc</label>
+              <input type="text" id="altlocInput" class="mono" placeholder="Highest occ" maxlength="2">
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="titleInput">Custom title</label>
+            <input type="text" id="titleInput" placeholder="Auto">
+          </div>
+
+          <label class="check-row">
+            <input type="checkbox" id="watersCheck" checked>
+            <span>Include waters</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" id="filterWatersCheck" checked>
+            <span>Bridging waters only (LIGPLOT)</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" id="saltsCheck">
+            <span>Include buffer salts/ions in pocket</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" id="atomNamesCheck" checked>
+            <span>Show atom names</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" id="legendCheck" checked>
+            <span>Show legend</span>
+          </label>
+        </div>
+      </details>
+
+      <!-- 5. Render CTA -->
+      <section class="section">
+        <button type="button" class="btn btn-primary" id="renderBtn" disabled>Render diagram</button>
+      </section>
+    </aside>
+
+    <!-- Right pure-white viewport -->
+    <section class="viewer-pane">
+      <div class="viewer-toolbar">
+        <div class="viewer-meta">
+          <span class="viewer-title" id="viewerTitle">No diagram rendered</span>
+          <span class="viewer-counts" id="viewerCounts"></span>
+        </div>
+        <div class="viewer-actions">
+          <button type="button" class="btn btn-sm active" id="tabDiagramBtn">Diagram</button>
+          <button type="button" class="btn btn-sm" id="tabContactsBtn">Contacts</button>
+          <span class="toolbar-sep"></span>
+          <button type="button" class="btn btn-sm" id="zoomOutBtn" title="Zoom out">&minus;</button>
+          <button type="button" class="btn btn-sm" id="zoomFitBtn" title="Fit diagram">Fit</button>
+          <button type="button" class="btn btn-sm" id="zoomInBtn" title="Zoom in">+</button>
+          <span class="toolbar-sep"></span>
+          <button type="button" class="btn btn-sm" id="dlSvgBtn" disabled>SVG</button>
+          <button type="button" class="btn btn-sm" id="dlPsBtn" disabled>PS</button>
+          <button type="button" class="btn btn-sm" id="dlEpsBtn" disabled>EPS</button>
+          <button type="button" class="btn btn-sm" id="dlPngBtn" disabled>PNG</button>
+          <button type="button" class="btn btn-sm" id="dlPdfBtn" disabled>PDF</button>
+          <button type="button" class="btn btn-sm" id="dlTsvBtn" disabled>TSV</button>
+        </div>
+      </div>
+
+      <div id="errorBox" class="error-box hidden"></div>
+
+      <div class="canvas-wrap" id="canvasWrap">
+        <div class="empty-state" id="emptyState">
+          <h2>Upload a .cif or .pdb file to begin</h2>
+          <p>Generate LIGPLOT, DIMPLOT, and Antibody CDR interaction diagrams entirely inside your browser. Export PostScript, EPS, SVG, PNG, PDF, or TSV.</p>
+        </div>
+        <div class="svg-stage hidden" id="svgStage"></div>
+      </div>
+
+      <div class="contacts-wrap hidden" id="contactsWrap">
+        <table class="contacts-table">
+          <thead>
+            <tr>
+              <th>Type</th>
+              <th>Residue A</th>
+              <th>Atom A</th>
+              <th>Residue B</th>
+              <th>Atom B</th>
+              <th>Dist (&Aring;)</th>
+              <th>H&hellip;A (&Aring;)</th>
+              <th>D-H&hellip;A (&deg;)</th>
+              <th>Water</th>
+            </tr>
+          </thead>
+          <tbody id="contactsBody"></tbody>
+        </table>
+      </div>
+
+      <div class="warnings-bar hidden" id="warningsBar"></div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

@@ -2,6 +2,8 @@
 
 Permissive, pure-Python replacement for **LigPlot+** supporting **LIGPLOT** (protein-ligand 2D), **DIMPLOT** (protein-protein, domain-domain, and protein-nucleic acid 2D), and **Antibody mode** (Fab, VHH nanobody, and scFv CDR loop coloring), with native DSC Level-2 PostScript (`.ps`), Encapsulated PostScript (`.eps`), editable SVG (`.svg`), PDF (`.pdf`), PNG (`.png`), and machine-readable contact tables (`.tsv`).
 
+**Live browser web app (runs 100% locally via Pyodide + RDKit.js WebAssembly; uploaded files never leave your browser):** [https://hannesstark.github.io/pyligplot/](https://hannesstark.github.io/pyligplot/)
+
 ## Features
 
 1. **LIGPLOT (protein-ligand 2D)**

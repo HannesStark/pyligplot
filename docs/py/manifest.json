@@ -1,0 +1,14 @@
+{
+  "modules": [
+    "__init__.py",
+    "antibody.py",
+    "api.py",
+    "cli.py",
+    "contacts.py",
+    "layout_dimplot.py",
+    "layout_ligplot.py",
+    "models.py",
+    "render.py",
+    "structure.py"
+  ]
+}

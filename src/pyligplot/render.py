@@ -9,10 +9,6 @@ from pathlib import Path
 from typing import Literal
 
 import numpy as np
-from matplotlib.backends.backend_agg import FigureCanvasAgg
-from matplotlib.backends.backend_pdf import FigureCanvasPdf
-from matplotlib.figure import Figure
-from matplotlib.patches import Circle
 
 from pyligplot.models import Bond2D, ContactSummary, Scene2D
 
@@ -892,6 +888,11 @@ def render_matplotlib(
     dpi: int = 250,
 ) -> None:
     """Render a Scene2D via Matplotlib OO Figure/Canvas to PNG or vector PDF."""
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.backends.backend_pdf import FigureCanvasPdf
+    from matplotlib.figure import Figure
+    from matplotlib.patches import Circle
+
     th = get_theme(theme)
     raw_w = scene.width * 0.42
     raw_h = scene.height * 0.42
