@@ -151,7 +151,11 @@ def _spring_unroll_2d(
     # Normalize initial scale
     if bonds:
         blens = [float(np.linalg.norm(pts[i] - pts[j])) for i, j, _, _ in bonds]
-        med = float(np.median([b for b in blens if b > 1e-4])) if any(b > 1e-4 for b in blens) else 1.0
+        med = (
+            float(np.median([b for b in blens if b > 1e-4]))
+            if any(b > 1e-4 for b in blens)
+            else 1.0
+        )
         pts *= target_bond_len / max(med, 0.2)
     else:
         span = float(np.max(np.linalg.norm(pts, axis=1)))
@@ -323,7 +327,11 @@ def flatten_residues_2d(
                                 continue
                             seen_rb.add((lo, hi))
                             bt = rb.GetBondType()
-                            order = 2 if bt == Chem.BondType.DOUBLE else (3 if bt == Chem.BondType.TRIPLE else 1)
+                            order = (
+                                2
+                                if bt == Chem.BondType.DOUBLE
+                                else (3 if bt == Chem.BondType.TRIPLE else 1)
+                            )
                             kind = "aromatic" if arom_flags[b_idx] else "covalent"
                             refreshed.append((lo, hi, order, kind))
                         if refreshed:
@@ -420,10 +428,7 @@ def _orient_partner_residue(
         pm = pts.copy()
         pm[:, 1] *= mirror
         c_m = pm[c_locals].mean(axis=0) if c_locals else np.zeros(2)
-        if non_contact:
-            body_dir = pm[non_contact].mean(axis=0) - c_m
-        else:
-            body_dir = pm.mean(axis=0) - c_m
+        body_dir = pm[non_contact].mean(axis=0) - c_m if non_contact else pm.mean(axis=0) - c_m
         if float(np.linalg.norm(body_dir)) < 1e-4:
             body_dir = pm[int(np.argmax(np.linalg.norm(pm, axis=1)))]
         base_rot = outward_angle - math.atan2(float(body_dir[1]), float(body_dir[0]))
@@ -453,7 +458,9 @@ def _orient_partner_residue(
                     for bi, bj, _, _ in drawing.bonds:
                         if c_locals[k] in (bi, bj):
                             continue
-                        if _segments_intersect(t_pt, p_at, hyp_origin + cand[bi], hyp_origin + cand[bj], eps=0.05):
+                        if _segments_intersect(
+                            t_pt, p_at, hyp_origin + cand[bi], hyp_origin + cand[bj], eps=0.05
+                        ):
                             cost += 12.0
             if cost < best_cost:
                 best_cost = cost
@@ -519,15 +526,37 @@ def _place_non_overlapping_label(
     """
     box_w = max(1.0, len(text) * font_size * 0.038)
     box_h = max(0.50, font_size * 0.072)
-    base_ang = math.atan2(preferred_dir[1], preferred_dir[0]) if np.linalg.norm(preferred_dir) > 1e-4 else 0.0
+    base_ang = (
+        math.atan2(preferred_dir[1], preferred_dir[0])
+        if np.linalg.norm(preferred_dir) > 1e-4
+        else 0.0
+    )
     ang_offsets = (
         [0.0, 0.25, -0.25, 0.55, -0.55, 0.90, -0.90, 1.25, -1.25]
         if hemisphere_only
-        else [0.0, 0.30, -0.30, 0.65, -0.65, 1.05, -1.05, 1.50, -1.50, 2.0, -2.0, 2.55, -2.55, math.pi]
+        else [
+            0.0,
+            0.30,
+            -0.30,
+            0.65,
+            -0.65,
+            1.05,
+            -1.05,
+            1.50,
+            -1.50,
+            2.0,
+            -2.0,
+            2.55,
+            -2.55,
+            math.pi,
+        ]
     )
     all_radii = tuple(radii) + (2.40, 2.95, 3.55)
 
-    best_xy = (float(anchor[0] + math.cos(base_ang) * all_radii[0]), float(anchor[1] + math.sin(base_ang) * all_radii[0]))
+    best_xy = (
+        float(anchor[0] + math.cos(base_ang) * all_radii[0]),
+        float(anchor[1] + math.sin(base_ang) * all_radii[0]),
+    )
     best_pen = float("inf")
 
     for r_idx, rad in enumerate(all_radii):
@@ -572,7 +601,9 @@ def _place_non_overlapping_label(
     return cx, cy, box_w, box_h
 
 
-def compute_scene_metrics(scene: Scene2D, contacts: ContactSummary, n_rows: int = 1) -> LayoutMetrics:
+def compute_scene_metrics(
+    scene: Scene2D, contacts: ContactSummary, n_rows: int = 1
+) -> LayoutMetrics:
     """Measure exact hard overlaps, label overlaps, H-bond crossings, and bond cuts."""
     hard_atom_overlaps = 0
     atoms = scene.atoms
@@ -742,7 +773,11 @@ def build_ligplot_scene(
         if not lig_atoms:
             for w_rk, w_precs in water_to_prot.items():
                 if any(wp.residue_b == rk for wp in w_precs):
-                    lig_atoms.extend(wl.atom_a for wl in water_to_lig.get(w_rk, []) if wl.atom_a in lig_struct_to_local)
+                    lig_atoms.extend(
+                        wl.atom_a
+                        for wl in water_to_lig.get(w_rk, [])
+                        if wl.atom_a in lig_struct_to_local
+                    )
         if not lig_atoms and len(lig_drawing.atom_indices) > 0:
             lig_atoms = [lig_drawing.atom_indices[0]]
 
@@ -813,7 +848,11 @@ def build_ligplot_scene(
         target_pts = [lig_pts[lig_struct_to_local[a]] for a in lig_atoms]
         target_mean = np.mean(target_pts, axis=0) if target_pts else lig_centroid
 
-        prot_pts = [res_partner_by_rk[wp.residue_b].pos for wp in w_p_recs if wp.residue_b in res_partner_by_rk]
+        prot_pts = [
+            res_partner_by_rk[wp.residue_b].pos
+            for wp in w_p_recs
+            if wp.residue_b in res_partner_by_rk
+        ]
         if prot_pts:
             p_mean = np.mean(prot_pts, axis=0)
             w_pos = 0.52 * target_mean + 0.48 * p_mean
@@ -884,7 +923,11 @@ def build_ligplot_scene(
     lig_circles = [(float(lig_pts[k, 0]), float(lig_pts[k, 1]), 0.52) for k in range(len(lig_pts))]
 
     # Two-opt angular swap pass among explicit residue partners to reduce H-bond crossings
-    res_partners = [p for p in partners if p.kind == "residue" and p.drawing is not None and p.linked_interactions]
+    res_partners = [
+        p
+        for p in partners
+        if p.kind == "residue" and p.drawing is not None and p.linked_interactions
+    ]
     if len(res_partners) >= 2:
         for _pass in range(3):
             improved = False
@@ -914,13 +957,21 @@ def build_ligplot_scene(
                                 pi.drawing,
                                 [r.atom_b for r in pi.linked_interactions],
                                 pi.angle,
-                                [lig_pts[lig_struct_to_local[r.atom_a]] for r in pi.linked_interactions if r.atom_a in lig_struct_to_local],
+                                [
+                                    lig_pts[lig_struct_to_local[r.atom_a]]
+                                    for r in pi.linked_interactions
+                                    if r.atom_a in lig_struct_to_local
+                                ],
                             )
                             _orient_partner_residue(
                                 pj.drawing,
                                 [r.atom_b for r in pj.linked_interactions],
                                 pj.angle,
-                                [lig_pts[lig_struct_to_local[r.atom_a]] for r in pj.linked_interactions if r.atom_a in lig_struct_to_local],
+                                [
+                                    lig_pts[lig_struct_to_local[r.atom_a]]
+                                    for r in pj.linked_interactions
+                                    if r.atom_a in lig_struct_to_local
+                                ],
                             )
                             pi.drawing.world_offset = pi.pos.copy()
                             pj.drawing.world_offset = pj.pos.copy()
@@ -944,7 +995,11 @@ def build_ligplot_scene(
                         if rec.atom_a not in lig_struct_to_local:
                             continue
                         p_start = lig_pts[lig_struct_to_local[rec.atom_a]]
-                        if p_ex.kind == "residue" and p_ex.drawing is not None and rec.atom_b in p_ex.drawing.atom_indices:
+                        if (
+                            p_ex.kind == "residue"
+                            and p_ex.drawing is not None
+                            and rec.atom_b in p_ex.drawing.atom_indices
+                        ):
                             loc_b = p_ex.drawing.atom_indices.index(rec.atom_b)
                             p_end = p_ex.drawing.world_coords()[loc_b]
                         else:
@@ -1034,7 +1089,11 @@ def build_ligplot_scene(
             for p in partners:
                 if not p.target_ligand_atoms:
                     continue
-                t_pts = [lig_pts[lig_struct_to_local[a]] for a in p.target_ligand_atoms if a in lig_struct_to_local]
+                t_pts = [
+                    lig_pts[lig_struct_to_local[a]]
+                    for a in p.target_ligand_atoms
+                    if a in lig_struct_to_local
+                ]
                 if not t_pts:
                     continue
                 t_mean = np.mean(t_pts, axis=0)
@@ -1050,7 +1109,11 @@ def build_ligplot_scene(
     # Final orientation polish for hydrophobic arcs so every arc faces its contacted ligand atoms
     for p in partners:
         if p.kind == "hydrophobic" and p.target_ligand_atoms:
-            t_pts = [lig_pts[lig_struct_to_local[a]] for a in p.target_ligand_atoms if a in lig_struct_to_local]
+            t_pts = [
+                lig_pts[lig_struct_to_local[a]]
+                for a in p.target_ligand_atoms
+                if a in lig_struct_to_local
+            ]
             t_mean = np.mean(t_pts, axis=0)
             v = t_mean - p.pos
             p.arc_angle_deg = math.degrees(math.atan2(float(v[1]), float(v[0])))
@@ -1101,7 +1164,9 @@ def build_ligplot_scene(
         for s_idx, pos in atom_pos_2d.items():
             rsa = float(structure.sasa_rsa[s_idx])
             if rsa > 0.05:
-                scene.sasa_halos.append(SASAHalo2D(float(pos[0]), float(pos[1]), 0.42 + 0.36 * rsa, rsa))
+                scene.sasa_halos.append(
+                    SASAHalo2D(float(pos[0]), float(pos[1]), 0.42 + 0.36 * rsa, rsa)
+                )
 
     # Ligand bonds (intra-residue metal coordination bonds drawn as dashed metal lines)
     lig_rings = _ring_centers_for_bonds(lig_pts, lig_drawing.bonds)
@@ -1110,13 +1175,30 @@ def build_ligplot_scene(
         p1, p2 = lig_pts[li], lig_pts[lj]
         if kind == "metal":
             scene.interaction_lines.append(
-                InteractionLine2D(float(p1[0]), float(p1[1]), float(p2[0]), float(p2[1]), kind="metal", distance=None, label_pos=None)
+                InteractionLine2D(
+                    float(p1[0]),
+                    float(p1[1]),
+                    float(p2[0]),
+                    float(p2[1]),
+                    kind="metal",
+                    distance=None,
+                    label_pos=None,
+                )
             )
         else:
             b_role = "elastic" if kind == "elastic" else "ligand"
             rc = lig_rings.get((min(li, lj), max(li, lj)))
             scene.bonds.append(
-                Bond2D(float(p1[0]), float(p1[1]), float(p2[0]), float(p2[1]), order=order, role=b_role, width=1.9, ring_center=rc)
+                Bond2D(
+                    float(p1[0]),
+                    float(p1[1]),
+                    float(p2[0]),
+                    float(p2[1]),
+                    order=order,
+                    role=b_role,
+                    width=1.9,
+                    ring_center=rc,
+                )
             )
         occupied_segments.append((p1, p2))
         lig_bond_dirs.setdefault(li, []).append(math.atan2(p2[1] - p1[1], p2[0] - p1[0]))
@@ -1133,12 +1215,29 @@ def build_ligplot_scene(
             p1, p2 = wc[li], wc[lj]
             if kind == "metal":
                 scene.interaction_lines.append(
-                    InteractionLine2D(float(p1[0]), float(p1[1]), float(p2[0]), float(p2[1]), kind="metal", distance=None, label_pos=None)
+                    InteractionLine2D(
+                        float(p1[0]),
+                        float(p1[1]),
+                        float(p2[0]),
+                        float(p2[1]),
+                        kind="metal",
+                        distance=None,
+                        label_pos=None,
+                    )
                 )
             else:
                 rc = p_rings.get((min(li, lj), max(li, lj)))
                 scene.bonds.append(
-                    Bond2D(float(p1[0]), float(p1[1]), float(p2[0]), float(p2[1]), order=order, role="nonligand", width=1.25, ring_center=rc)
+                    Bond2D(
+                        float(p1[0]),
+                        float(p1[1]),
+                        float(p2[0]),
+                        float(p2[1]),
+                        order=order,
+                        role="nonligand",
+                        width=1.25,
+                        ring_center=rc,
+                    )
                 )
             occupied_segments.append((p1, p2))
             si, sj = p.drawing.atom_indices[li], p.drawing.atom_indices[lj]
@@ -1146,7 +1245,9 @@ def build_ligplot_scene(
             partner_bond_dirs.setdefault(sj, []).append(math.atan2(p1[1] - p2[1], p1[0] - p2[0]))
 
     # Helper to compute best open angle for an atom name label
-    def _open_atom_label_pos(pos: np.ndarray, used_angles: list[float], radius: float) -> tuple[float, float]:
+    def _open_atom_label_pos(
+        pos: np.ndarray, used_angles: list[float], radius: float
+    ) -> tuple[float, float]:
         if not used_angles:
             return float(pos[0] + radius + 0.28), float(pos[1] + radius + 0.22)
         best_ang = 0.0
@@ -1157,7 +1258,9 @@ def build_ligplot_scene(
             if gap > best_gap:
                 best_gap = gap
                 best_ang = cand
-        return float(pos[0] + math.cos(best_ang) * (radius + 0.26)), float(pos[1] + math.sin(best_ang) * (radius + 0.24))
+        return float(pos[0] + math.cos(best_ang) * (radius + 0.26)), float(
+            pos[1] + math.sin(best_ang) * (radius + 0.24)
+        )
 
     # Populate atoms and occupied_circles FIRST so distance pills & residue labels both avoid atoms cleanly
     for li, s_idx in enumerate(lig_drawing.atom_indices):
@@ -1168,7 +1271,9 @@ def build_ligplot_scene(
             v_sum = np.sum([v / max(float(np.linalg.norm(v)), 1e-4) for v in vecs], axis=0)
             if float(np.linalg.norm(v_sum)) > 1e-4:
                 spokes.append(math.degrees(math.atan2(float(v_sum[1]), float(v_sum[0]))))
-        lpos = _open_atom_label_pos(pos, lig_bond_dirs.get(li, []), 0.30) if show_atom_names else None
+        lpos = (
+            _open_atom_label_pos(pos, lig_bond_dirs.get(li, []), 0.30) if show_atom_names else None
+        )
         scene.atoms.append(
             Atom2D(
                 x=float(pos[0]),
@@ -1190,12 +1295,18 @@ def build_ligplot_scene(
                 pos = wc[li]
                 spokes_p: list[float] = []
                 if s_idx in partner_hydro_targets:
-                    t_coords = [atom_pos_2d[a] for a in partner_hydro_targets[s_idx] if a in atom_pos_2d]
+                    t_coords = [
+                        atom_pos_2d[a] for a in partner_hydro_targets[s_idx] if a in atom_pos_2d
+                    ]
                     if t_coords:
                         v = np.mean(t_coords, axis=0) - pos
                         if float(np.linalg.norm(v)) > 1e-4:
                             spokes_p.append(math.degrees(math.atan2(float(v[1]), float(v[0]))))
-                lpos = _open_atom_label_pos(pos, partner_bond_dirs.get(s_idx, []), 0.25) if show_atom_names else None
+                lpos = (
+                    _open_atom_label_pos(pos, partner_bond_dirs.get(s_idx, []), 0.25)
+                    if show_atom_names
+                    else None
+                )
                 scene.atoms.append(
                     Atom2D(
                         x=float(pos[0]),
@@ -1216,7 +1327,9 @@ def build_ligplot_scene(
             scene.atoms.append(Atom2D(float(p.pos[0]), float(p.pos[1]), 0.34, el, an, role="metal"))
             occupied_circles.append((float(p.pos[0]), float(p.pos[1]), 0.42))
         elif p.kind == "water":
-            scene.atoms.append(Atom2D(float(p.pos[0]), float(p.pos[1]), 0.30, "O", "HOH", role="water"))
+            scene.atoms.append(
+                Atom2D(float(p.pos[0]), float(p.pos[1]), 0.30, "O", "HOH", role="water")
+            )
             occupied_circles.append((float(p.pos[0]), float(p.pos[1]), 0.38))
         elif p.kind == "hydrophobic":
             # Block the concave arc curve & spokes (leaving the empty convex back side open for the residue label!)
@@ -1230,7 +1343,13 @@ def build_ligplot_scene(
                         0.42,
                     )
                 )
-            occupied_circles.append((float(p.pos[0] + 0.35 * math.cos(mid_rad)), float(p.pos[1] + 0.35 * math.sin(mid_rad)), 0.45))
+            occupied_circles.append(
+                (
+                    float(p.pos[0] + 0.35 * math.cos(mid_rad)),
+                    float(p.pos[1] + 0.35 * math.sin(mid_rad)),
+                    0.45,
+                )
+            )
 
     # Interaction lines & collision-checked distance pills (avoiding BOTH other pills AND drawn atom spheres!)
     all_lines: list[tuple[int, int, str, float]] = []
@@ -1265,7 +1384,9 @@ def build_ligplot_scene(
                 if pen < best_pen:
                     best_pen = pen
                     best_lp = (float(cand[0]), float(cand[1]))
-        occupied_boxes.append((best_lp[0] - 0.38, best_lp[1] - 0.18, best_lp[0] + 0.38, best_lp[1] + 0.18))
+        occupied_boxes.append(
+            (best_lp[0] - 0.38, best_lp[1] - 0.18, best_lp[0] + 0.38, best_lp[1] + 0.18)
+        )
         scene.interaction_lines.append(
             InteractionLine2D(
                 float(p1[0]),
@@ -1312,42 +1433,94 @@ def build_ligplot_scene(
                     role="nonligand",
                 )
             )
-            scene.labels.append(TextLabel2D(lx, ly, lbl, font_size=9.0, role="nonligand_res", bold=True, box_w=bw, box_h=bh))
+            scene.labels.append(
+                TextLabel2D(
+                    lx, ly, lbl, font_size=9.0, role="nonligand_res", bold=True, box_w=bw, box_h=bh
+                )
+            )
         elif p.kind == "residue" and p.drawing is not None:
             wc = p.drawing.world_coords()
             res_c = wc.mean(axis=0)
             pref = res_c - lig_centroid
             lbl = p.residue.label()
             lx, ly, bw, bh = _place_non_overlapping_label(
-                lbl, 9.5, res_c, pref, occupied_circles, occupied_boxes, occupied_segments, radii=(1.15, 1.55, 2.05)
+                lbl,
+                9.5,
+                res_c,
+                pref,
+                occupied_circles,
+                occupied_boxes,
+                occupied_segments,
+                radii=(1.15, 1.55, 2.05),
             )
-            scene.labels.append(TextLabel2D(lx, ly, lbl, font_size=9.5, role="nonligand_res", bold=True, box_w=bw, box_h=bh))
+            scene.labels.append(
+                TextLabel2D(
+                    lx, ly, lbl, font_size=9.5, role="nonligand_res", bold=True, box_w=bw, box_h=bh
+                )
+            )
         elif p.kind == "metal":
             pref = p.pos - lig_centroid
             lbl = p.residue.label()
             lx, ly, bw, bh = _place_non_overlapping_label(
-                lbl, 8.8, p.pos, pref, occupied_circles, occupied_boxes, occupied_segments, radii=(0.68, 1.05, 1.45)
+                lbl,
+                8.8,
+                p.pos,
+                pref,
+                occupied_circles,
+                occupied_boxes,
+                occupied_segments,
+                radii=(0.68, 1.05, 1.45),
             )
-            scene.labels.append(TextLabel2D(lx, ly, lbl, font_size=8.8, role="metal_res", bold=True, box_w=bw, box_h=bh))
+            scene.labels.append(
+                TextLabel2D(
+                    lx, ly, lbl, font_size=8.8, role="metal_res", bold=True, box_w=bw, box_h=bh
+                )
+            )
         elif p.kind == "water":
             pref = p.pos - lig_centroid
             lbl = p.residue.label()
             lx, ly, bw, bh = _place_non_overlapping_label(
-                lbl, 8.2, p.pos, pref, occupied_circles, occupied_boxes, occupied_segments, radii=(0.62, 0.95, 1.35)
+                lbl,
+                8.2,
+                p.pos,
+                pref,
+                occupied_circles,
+                occupied_boxes,
+                occupied_segments,
+                radii=(0.62, 0.95, 1.35),
             )
-            scene.labels.append(TextLabel2D(lx, ly, lbl, font_size=8.2, role="water_res", bold=False, box_w=bw, box_h=bh))
+            scene.labels.append(
+                TextLabel2D(
+                    lx, ly, lbl, font_size=8.2, role="water_res", bold=False, box_w=bw, box_h=bh
+                )
+            )
 
     # Ligand residue name label(s)
     for rk in ligand_residues:
-        rk_idxs = [li for li, s_idx in enumerate(lig_drawing.atom_indices) if structure.atom_to_residue[s_idx] == rk]
+        rk_idxs = [
+            li
+            for li, s_idx in enumerate(lig_drawing.atom_indices)
+            if structure.atom_to_residue[s_idx] == rk
+        ]
         if not rk_idxs:
             continue
         c_lig = lig_pts[rk_idxs].mean(axis=0)
         lbl = rk.label()
         lx, ly, bw, bh = _place_non_overlapping_label(
-            lbl, 11.0, c_lig, np.array([0.0, -1.0]), occupied_circles, occupied_boxes, occupied_segments, radii=(0.95, 1.45, 2.05)
+            lbl,
+            11.0,
+            c_lig,
+            np.array([0.0, -1.0]),
+            occupied_circles,
+            occupied_boxes,
+            occupied_segments,
+            radii=(0.95, 1.45, 2.05),
         )
-        scene.labels.append(TextLabel2D(lx, ly, lbl, font_size=11.0, role="ligand_res", bold=True, box_w=bw, box_h=bh))
+        scene.labels.append(
+            TextLabel2D(
+                lx, ly, lbl, font_size=11.0, role="ligand_res", bold=True, box_w=bw, box_h=bh
+            )
+        )
 
     scene.metrics = compute_scene_metrics(scene, contacts, n_rows=1)
     scene.normalize_bounds(margin=1.4, legend_height=2.8 if show_legend else 0.0)

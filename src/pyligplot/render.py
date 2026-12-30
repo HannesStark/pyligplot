@@ -360,7 +360,9 @@ def _atom_rim_spokes(
         a = math.radians(start + span * k / max(n_spokes - 1, 1))
         r0 = radius + 0.04
         r1 = r0 + length
-        spokes.append((x + r0 * math.cos(a), y + r0 * math.sin(a), x + r1 * math.cos(a), y + r1 * math.sin(a)))
+        spokes.append(
+            (x + r0 * math.cos(a), y + r0 * math.sin(a), x + r1 * math.cos(a), y + r1 * math.sin(a))
+        )
     return spokes
 
 
@@ -425,7 +427,11 @@ def render_svg(scene: Scene2D, *, theme: ThemeName | Theme = "modern", scale: fl
     lines.append('  <g id="interactions">')
     for il in scene.interaction_lines:
         col = _interaction_color(il.kind, th)
-        dash = "" if il.kind == "covalent" else (' stroke-dasharray="2,3"' if il.kind == "metal" else ' stroke-dasharray="5,4"')
+        dash = (
+            ""
+            if il.kind == "covalent"
+            else (' stroke-dasharray="2,3"' if il.kind == "metal" else ' stroke-dasharray="5,4"')
+        )
         sw = 2.6 if il.kind == "covalent" else 1.8
         lines.append(
             f'    <line x1="{sx(il.x1):.2f}" y1="{sy(il.y1):.2f}" x2="{sx(il.x2):.2f}" y2="{sy(il.y2):.2f}" '
@@ -449,7 +455,13 @@ def render_svg(scene: Scene2D, *, theme: ThemeName | Theme = "modern", scale: fl
         for arc in scene.hydrophobic_arcs:
             col = _arc_color(arc.role, th)
             pts, spokes = _spoked_arc_geometry(
-                arc.cx, arc.cy, arc.radius, arc.angle_deg, arc.span_deg, arc.n_spokes, arc.spoke_length
+                arc.cx,
+                arc.cy,
+                arc.radius,
+                arc.angle_deg,
+                arc.span_deg,
+                arc.n_spokes,
+                arc.spoke_length,
             )
             path_d = "M " + " L ".join(f"{sx(px):.2f},{sy(py):.2f}" for px, py in pts)
             lines.append(f'    <path d="{path_d}" stroke="{col}" stroke-width="1.8"/>')
@@ -555,24 +567,48 @@ def render_svg(scene: Scene2D, *, theme: ThemeName | Theme = "modern", scale: fl
             x0 = 0.7 * scale + c_i * col_w
             y0 = ly_base + 0.12 * scale + r_i * row_step
             if sym == "bond":
-                lines.append(f'    <line x1="{x0:.1f}" y1="{y0:.1f}" x2="{x0 + sym_len:.1f}" y2="{y0:.1f}" stroke="{col}" stroke-width="3.0" stroke-linecap="round"/>')
-                lines.append(f'    <circle cx="{x0:.1f}" cy="{y0:.1f}" r="3.4" fill="{th.element_colors["N"]}" stroke="#111" stroke-width="0.6"/>')
-                lines.append(f'    <circle cx="{x0 + sym_len:.1f}" cy="{y0:.1f}" r="3.4" fill="{th.element_colors["C"]}" stroke="#111" stroke-width="0.6"/>')
+                lines.append(
+                    f'    <line x1="{x0:.1f}" y1="{y0:.1f}" x2="{x0 + sym_len:.1f}" y2="{y0:.1f}" stroke="{col}" stroke-width="3.0" stroke-linecap="round"/>'
+                )
+                lines.append(
+                    f'    <circle cx="{x0:.1f}" cy="{y0:.1f}" r="3.4" fill="{th.element_colors["N"]}" stroke="#111" stroke-width="0.6"/>'
+                )
+                lines.append(
+                    f'    <circle cx="{x0 + sym_len:.1f}" cy="{y0:.1f}" r="3.4" fill="{th.element_colors["C"]}" stroke="#111" stroke-width="0.6"/>'
+                )
             elif sym == "hbond":
-                lines.append(f'    <line x1="{x0:.1f}" y1="{y0:.1f}" x2="{x0 + sym_len:.1f}" y2="{y0:.1f}" stroke="{col}" stroke-width="2.0" stroke-dasharray="4,3"/>')
-                lines.append(f'    <circle cx="{x0:.1f}" cy="{y0:.1f}" r="3.2" fill="{th.element_colors["N"]}" stroke="#111" stroke-width="0.6"/>')
-                lines.append(f'    <circle cx="{x0 + sym_len:.1f}" cy="{y0:.1f}" r="3.2" fill="{th.element_colors["O"]}" stroke="#111" stroke-width="0.6"/>')
+                lines.append(
+                    f'    <line x1="{x0:.1f}" y1="{y0:.1f}" x2="{x0 + sym_len:.1f}" y2="{y0:.1f}" stroke="{col}" stroke-width="2.0" stroke-dasharray="4,3"/>'
+                )
+                lines.append(
+                    f'    <circle cx="{x0:.1f}" cy="{y0:.1f}" r="3.2" fill="{th.element_colors["N"]}" stroke="#111" stroke-width="0.6"/>'
+                )
+                lines.append(
+                    f'    <circle cx="{x0 + sym_len:.1f}" cy="{y0:.1f}" r="3.2" fill="{th.element_colors["O"]}" stroke="#111" stroke-width="0.6"/>'
+                )
             elif sym == "metal":
-                lines.append(f'    <line x1="{x0:.1f}" y1="{y0:.1f}" x2="{x0 + sym_len:.1f}" y2="{y0:.1f}" stroke="{col}" stroke-width="2.0" stroke-dasharray="2,3"/>')
-                lines.append(f'    <circle cx="{x0 + sym_len * 0.5:.1f}" cy="{y0:.1f}" r="3.8" fill="{th.element_colors["METAL"]}" stroke="#111" stroke-width="0.6"/>')
+                lines.append(
+                    f'    <line x1="{x0:.1f}" y1="{y0:.1f}" x2="{x0 + sym_len:.1f}" y2="{y0:.1f}" stroke="{col}" stroke-width="2.0" stroke-dasharray="2,3"/>'
+                )
+                lines.append(
+                    f'    <circle cx="{x0 + sym_len * 0.5:.1f}" cy="{y0:.1f}" r="3.8" fill="{th.element_colors["METAL"]}" stroke="#111" stroke-width="0.6"/>'
+                )
             elif sym == "arc":
-                lines.append(f'    <path d="M {x0 + 2:.1f},{y0 + 3:.1f} Q {x0 + sym_len * 0.5:.1f},{y0 - 6:.1f} {x0 + sym_len - 2:.1f},{y0 + 3:.1f}" fill="none" stroke="{col}" stroke-width="1.8"/>')
+                lines.append(
+                    f'    <path d="M {x0 + 2:.1f},{y0 + 3:.1f} Q {x0 + sym_len * 0.5:.1f},{y0 - 6:.1f} {x0 + sym_len - 2:.1f},{y0 + 3:.1f}" fill="none" stroke="{col}" stroke-width="1.8"/>'
+                )
                 for k in range(5):
                     ax = x0 + 3.5 + k * ((sym_len - 7.0) / 4.0)
-                    lines.append(f'    <line x1="{ax:.1f}" y1="{y0 - 1:.1f}" x2="{ax:.1f}" y2="{y0 - 6:.1f}" stroke="{col}" stroke-width="1.1"/>')
+                    lines.append(
+                        f'    <line x1="{ax:.1f}" y1="{y0 - 1:.1f}" x2="{ax:.1f}" y2="{y0 - 6:.1f}" stroke="{col}" stroke-width="1.1"/>'
+                    )
             elif sym == "sasa":
-                lines.append(f'    <circle cx="{x0 + sym_len * 0.5:.1f}" cy="{y0:.1f}" r="6.0" fill="{col}" fill-opacity="0.45"/>')
-                lines.append(f'    <circle cx="{x0 + sym_len * 0.5:.1f}" cy="{y0:.1f}" r="3.0" fill="{th.element_colors["C"]}"/>')
+                lines.append(
+                    f'    <circle cx="{x0 + sym_len * 0.5:.1f}" cy="{y0:.1f}" r="6.0" fill="{col}" fill-opacity="0.45"/>'
+                )
+                lines.append(
+                    f'    <circle cx="{x0 + sym_len * 0.5:.1f}" cy="{y0:.1f}" r="3.0" fill="{th.element_colors["C"]}"/>'
+                )
             lines.append(
                 f'    <text x="{x0 + sym_len + 6.0:.1f}" y="{y0 + leg_fs * 0.35:.1f}" font-family="{th.font_svg}" font-size="{leg_fs:.1f}" fill="#1E293B">{xml_escape(caption)}</text>'
             )
@@ -662,7 +698,9 @@ def render_postscript(
             r = 1.0 - alpha * (1.0 - sr)
             g = 1.0 - alpha * (1.0 - sg)
             b = 1.0 - alpha * (1.0 - sb)
-            out.append(f"{r:.3f} {g:.3f} {b:.3f} setrgbcolor {px(h.x):.2f} {py(h.y):.2f} {h.radius * scale:.2f} C")
+            out.append(
+                f"{r:.3f} {g:.3f} {b:.3f} setrgbcolor {px(h.x):.2f} {py(h.y):.2f} {h.radius * scale:.2f} C"
+            )
 
     # 2. Dividers
     if scene.dividers:
@@ -680,7 +718,9 @@ def render_postscript(
             out.append("[4 3] 0 setdash")
         for x1, y1, x2, y2, w_sc in _bond_parallel_segments(b):
             sw = max(1.2, b.width * w_sc * (scale / 11.5))
-            out.append(f"{sw:.2f} setlinewidth {px(x2):.2f} {py(y2):.2f} {px(x1):.2f} {py(y1):.2f} L")
+            out.append(
+                f"{sw:.2f} setlinewidth {px(x2):.2f} {py(y2):.2f} {px(x1):.2f} {py(y1):.2f} L"
+            )
         out.append("grestore")
 
     # 4. Interaction lines & distance labels
@@ -699,7 +739,9 @@ def render_postscript(
         if il.distance is not None and il.label_pos is not None:
             lx, ly = px(il.label_pos[0]), py(il.label_pos[1])
             out.append(f"{rgb_cmd(th.background)} {lx - 11:.2f} {ly - 5:.2f} 22 10 rectfill")
-            out.append(f"{rgb_cmd(col)} /{th.font_ps_bold} findfont 8 scalefont setfont {lx:.2f} {ly - 2.6:.2f} moveto ({il.distance:.2f}) CT")
+            out.append(
+                f"{rgb_cmd(col)} /{th.font_ps_bold} findfont 8 scalefont setfont {lx:.2f} {ly - 2.6:.2f} moveto ({il.distance:.2f}) CT"
+            )
 
     # 5. Hydrophobic spoked arcs
     for arc in scene.hydrophobic_arcs:
@@ -741,13 +783,21 @@ def render_postscript(
         out.append(f"gsave {rgb_cmd(col)} 1.4 setlinewidth")
         if br.orientation == "horizontal":
             x1p, x2p, yp = px(br.x1), px(br.x2), py(br.y1)
-            out.append(f"newpath {x1p:.2f} {yp + 5:.2f} moveto {x1p:.2f} {yp:.2f} lineto {x2p:.2f} {yp:.2f} lineto {x2p:.2f} {yp + 5:.2f} lineto stroke")
-            out.append(f"/{th.font_ps_bold} findfont 9.5 scalefont setfont {0.5 * (x1p + x2p):.2f} {yp - 12:.2f} moveto ({_ps_escape(br.label)}) CT")
+            out.append(
+                f"newpath {x1p:.2f} {yp + 5:.2f} moveto {x1p:.2f} {yp:.2f} lineto {x2p:.2f} {yp:.2f} lineto {x2p:.2f} {yp + 5:.2f} lineto stroke"
+            )
+            out.append(
+                f"/{th.font_ps_bold} findfont 9.5 scalefont setfont {0.5 * (x1p + x2p):.2f} {yp - 12:.2f} moveto ({_ps_escape(br.label)}) CT"
+            )
         else:
             # Vertical portrait bracket: ticks point LEFT toward Antibody residues, text sits to the RIGHT
             xp, y1p, y2p = px(br.x1), py(br.y1), py(br.y2)
-            out.append(f"newpath {xp - 5:.2f} {y1p:.2f} moveto {xp:.2f} {y1p:.2f} lineto {xp:.2f} {y2p:.2f} lineto {xp - 5:.2f} {y2p:.2f} lineto stroke")
-            out.append(f"/{th.font_ps_bold} findfont 9.0 scalefont setfont {xp + 6:.2f} {0.5 * (y1p + y2p) - 3.0:.2f} moveto ({_ps_escape(br.label)}) show")
+            out.append(
+                f"newpath {xp - 5:.2f} {y1p:.2f} moveto {xp:.2f} {y1p:.2f} lineto {xp:.2f} {y2p:.2f} lineto {xp - 5:.2f} {y2p:.2f} lineto stroke"
+            )
+            out.append(
+                f"/{th.font_ps_bold} findfont 9.0 scalefont setfont {xp + 6:.2f} {0.5 * (y1p + y2p) - 3.0:.2f} moveto ({_ps_escape(br.label)}) show"
+            )
         out.append("grestore")
 
     # 8. Text labels & title
@@ -776,22 +826,34 @@ def render_postscript(
         col_w = (w_pt - 1.2 * scale) / cols
         leg_fs = min(7.5, max(4.2, 0.30 * scale))
         sym_len = min(16.0, 0.68 * scale)
-        out.append(f"0.80 0.84 0.88 setrgbcolor 0.8 setlinewidth {w_pt - 0.6 * scale:.1f} {div_y_pt:.1f} {0.6 * scale:.1f} {div_y_pt:.1f} L")
+        out.append(
+            f"0.80 0.84 0.88 setrgbcolor 0.8 setlinewidth {w_pt - 0.6 * scale:.1f} {div_y_pt:.1f} {0.6 * scale:.1f} {div_y_pt:.1f} L"
+        )
 
         for idx, (sym, col, cap) in enumerate(items):
             r_i, c_i = divmod(idx, cols)
             x0 = 0.7 * scale + c_i * col_w
             y0 = div_y_pt - 0.56 * scale - r_i * row_step
             if sym == "bond":
-                out.append(f"gsave {rgb_cmd(col)} 2.0 setlinewidth {x0 + sym_len:.1f} {y0:.1f} {x0:.1f} {y0:.1f} L grestore")
+                out.append(
+                    f"gsave {rgb_cmd(col)} 2.0 setlinewidth {x0 + sym_len:.1f} {y0:.1f} {x0:.1f} {y0:.1f} L grestore"
+                )
             elif sym == "hbond":
-                out.append(f"gsave {rgb_cmd(col)} 1.5 setlinewidth [3 2] 0 setdash {x0 + sym_len:.1f} {y0:.1f} {x0:.1f} {y0:.1f} L grestore")
+                out.append(
+                    f"gsave {rgb_cmd(col)} 1.5 setlinewidth [3 2] 0 setdash {x0 + sym_len:.1f} {y0:.1f} {x0:.1f} {y0:.1f} L grestore"
+                )
             elif sym == "metal":
-                out.append(f"gsave {rgb_cmd(col)} 1.5 setlinewidth [1.5 2] 0 setdash {x0 + sym_len:.1f} {y0:.1f} {x0:.1f} {y0:.1f} L grestore")
-                out.append(f"{rgb_cmd(th.element_colors['METAL'])} {x0 + sym_len * 0.5:.1f} {y0:.1f} 2.8 C")
+                out.append(
+                    f"gsave {rgb_cmd(col)} 1.5 setlinewidth [1.5 2] 0 setdash {x0 + sym_len:.1f} {y0:.1f} {x0:.1f} {y0:.1f} L grestore"
+                )
+                out.append(
+                    f"{rgb_cmd(th.element_colors['METAL'])} {x0 + sym_len * 0.5:.1f} {y0:.1f} 2.8 C"
+                )
             elif sym == "arc":
                 acx, acy, ar = x0 + sym_len * 0.5, y0 - 2.6, min(5.0, sym_len * 0.32)
-                out.append(f"gsave {rgb_cmd(col)} 1.3 setlinewidth newpath {acx:.1f} {acy:.1f} {ar:.1f} 25 155 arc stroke 0.9 setlinewidth")
+                out.append(
+                    f"gsave {rgb_cmd(col)} 1.3 setlinewidth newpath {acx:.1f} {acy:.1f} {ar:.1f} 25 155 arc stroke 0.9 setlinewidth"
+                )
                 for k in range(5):
                     ang = math.radians(35 + k * 27.5)
                     sx0, sy0 = acx + ar * math.cos(ang), acy + ar * math.sin(ang)
@@ -800,8 +862,12 @@ def render_postscript(
                 out.append("grestore")
             elif sym == "sasa":
                 sr, sg, sb = _hex_to_rgb01(col)
-                out.append(f"{1.0 - 0.45 * (1.0 - sr):.3f} {1.0 - 0.45 * (1.0 - sg):.3f} {1.0 - 0.45 * (1.0 - sb):.3f} setrgbcolor {x0 + sym_len * 0.5:.1f} {y0:.1f} 4.8 C")
-                out.append(f"{rgb_cmd(th.element_colors['C'])} {x0 + sym_len * 0.5:.1f} {y0:.1f} 2.2 C")
+                out.append(
+                    f"{1.0 - 0.45 * (1.0 - sr):.3f} {1.0 - 0.45 * (1.0 - sg):.3f} {1.0 - 0.45 * (1.0 - sb):.3f} setrgbcolor {x0 + sym_len * 0.5:.1f} {y0:.1f} 4.8 C"
+                )
+                out.append(
+                    f"{rgb_cmd(th.element_colors['C'])} {x0 + sym_len * 0.5:.1f} {y0:.1f} 2.2 C"
+                )
             out.append(
                 f"0.12 0.16 0.23 setrgbcolor /{th.font_ps} findfont {leg_fs:.1f} scalefont setfont "
                 f"{x0 + sym_len + 4.5:.1f} {y0 - leg_fs * 0.32:.1f} moveto ({_ps_escape(cap)}) show"
@@ -846,24 +912,43 @@ def render_matplotlib(
     # 1. SASA halos
     for h in scene.sasa_halos:
         ax.add_patch(
-            Circle((h.x, h.y), h.radius, facecolor=th.sasa_color, edgecolor="none", alpha=0.14 + 0.42 * h.rsa, zorder=1)
+            Circle(
+                (h.x, h.y),
+                h.radius,
+                facecolor=th.sasa_color,
+                edgecolor="none",
+                alpha=0.14 + 0.42 * h.rsa,
+                zorder=1,
+            )
         )
 
     # 2. Dividers
     for d in scene.dividers:
-        ax.plot([d.x1, d.x2], [d.y1, d.y2], color=th.divider_color, lw=1.4, ls=(0, (5, 3)), zorder=2)
+        ax.plot(
+            [d.x1, d.x2], [d.y1, d.y2], color=th.divider_color, lw=1.4, ls=(0, (5, 3)), zorder=2
+        )
 
     # 3. Bonds
     for b in scene.bonds:
         col = _bond_color(b.role, th)
         ls = (0, (4, 3)) if b.role == "elastic" else "-"
         for x1, y1, x2, y2, w_sc in _bond_parallel_segments(b):
-            ax.plot([x1, x2], [y1, y2], color=col, lw=max(1.2, b.width * w_sc * 1.9 * font_scale), ls=ls, solid_capstyle="round", zorder=3)
+            ax.plot(
+                [x1, x2],
+                [y1, y2],
+                color=col,
+                lw=max(1.2, b.width * w_sc * 1.9 * font_scale),
+                ls=ls,
+                solid_capstyle="round",
+                zorder=3,
+            )
 
     # 4. Interaction lines & distance pills
     for il in scene.interaction_lines:
         col = _interaction_color(il.kind, th)
-        ls = "-" if il.kind == "covalent" else ((0, (2, 2.5)) if il.kind == "metal" else (0, (4, 3)))
+        ls = (
+            "-" if il.kind == "covalent" else ((0, (2, 2.5)) if il.kind == "metal" else (0, (4, 3)))
+        )
         lw = (2.1 if il.kind == "covalent" else 1.4) * max(0.7, font_scale)
         ax.plot([il.x1, il.x2], [il.y1, il.y2], color=col, lw=lw, ls=ls, zorder=4)
         if il.distance is not None and il.label_pos is not None:
@@ -877,7 +962,12 @@ def render_matplotlib(
                 fontweight="bold",
                 ha="center",
                 va="center",
-                bbox={"boxstyle": "round,pad=0.14", "facecolor": th.background, "edgecolor": "none", "alpha": 0.88},
+                bbox={
+                    "boxstyle": "round,pad=0.14",
+                    "facecolor": th.background,
+                    "edgecolor": "none",
+                    "alpha": 0.88,
+                },
                 zorder=8,
             )
 
@@ -888,17 +978,35 @@ def render_matplotlib(
             arc.cx, arc.cy, arc.radius, arc.angle_deg, arc.span_deg, arc.n_spokes, arc.spoke_length
         )
         xs_a, ys_a = zip(*pts, strict=True)
-        ax.plot(xs_a, ys_a, color=col, lw=1.45 * max(0.7, font_scale), solid_capstyle="round", zorder=4)
+        ax.plot(
+            xs_a, ys_a, color=col, lw=1.45 * max(0.7, font_scale), solid_capstyle="round", zorder=4
+        )
         for x0, y0, x1, y1 in spokes:
-            ax.plot([x0, x1], [y0, y1], color=col, lw=1.05 * max(0.7, font_scale), solid_capstyle="round", zorder=4)
+            ax.plot(
+                [x0, x1],
+                [y0, y1],
+                color=col,
+                lw=1.05 * max(0.7, font_scale),
+                solid_capstyle="round",
+                zorder=4,
+            )
 
     # 6. Atom spheres + hydrophobic rim ticks + atom names
     for at in scene.atoms:
         for ang in at.hydrophobic_angles:
             for x0, y0, x1, y1 in _atom_rim_spokes(at.x, at.y, at.radius, ang):
-                ax.plot([x0, x1], [y0, y1], color=th.hydrophobic_arc, lw=0.85, solid_capstyle="round", zorder=5)
+                ax.plot(
+                    [x0, x1],
+                    [y0, y1],
+                    color=th.hydrophobic_arc,
+                    lw=0.85,
+                    solid_capstyle="round",
+                    zorder=5,
+                )
         col = _atom_color(at.element, at.role, th)
-        ax.add_patch(Circle((at.x, at.y), at.radius, facecolor=col, edgecolor="#111111", lw=0.75, zorder=6))
+        ax.add_patch(
+            Circle((at.x, at.y), at.radius, facecolor=col, edgecolor="#111111", lw=0.75, zorder=6)
+        )
         ax.add_patch(
             Circle(
                 (at.x - at.radius * 0.28, at.y + at.radius * 0.28),
@@ -926,7 +1034,13 @@ def render_matplotlib(
     for br in scene.cdr_brackets:
         col = th.cdr_colors.get(br.loop, "#334155")
         if br.orientation == "horizontal":
-            ax.plot([br.x1, br.x1, br.x2, br.x2], [br.y1 + 0.22, br.y1, br.y1, br.y1 + 0.22], color=col, lw=1.4, zorder=7)
+            ax.plot(
+                [br.x1, br.x1, br.x2, br.x2],
+                [br.y1 + 0.22, br.y1, br.y1, br.y1 + 0.22],
+                color=col,
+                lw=1.4,
+                zorder=7,
+            )
             ax.text(
                 0.5 * (br.x1 + br.x2),
                 br.y1 - 0.42,
@@ -941,7 +1055,13 @@ def render_matplotlib(
             )
         else:
             # Vertical portrait bracket: ticks point LEFT toward Antibody residues, text sits to the RIGHT
-            ax.plot([br.x1 - 0.22, br.x1, br.x1, br.x1 - 0.22], [br.y1, br.y1, br.y2, br.y2], color=col, lw=1.4, zorder=7)
+            ax.plot(
+                [br.x1 - 0.22, br.x1, br.x1, br.x1 - 0.22],
+                [br.y1, br.y1, br.y2, br.y2],
+                color=col,
+                lw=1.4,
+                zorder=7,
+            )
             ax.text(
                 br.x1 + 0.28,
                 0.5 * (br.y1 + br.y2),
@@ -991,7 +1111,13 @@ def render_matplotlib(
         n_rows_leg = max(1, math.ceil(len(leg_items) / cols))
         row_h = 0.92
         top_div_y = scene.ymin + 0.85 + n_rows_leg * row_h
-        ax.plot([scene.xmin + 0.6, scene.xmax - 0.6], [top_div_y, top_div_y], color="#CBD5E1", lw=0.8, zorder=2)
+        ax.plot(
+            [scene.xmin + 0.6, scene.xmax - 0.6],
+            [top_div_y, top_div_y],
+            color="#CBD5E1",
+            lw=0.8,
+            zorder=2,
+        )
 
         span_x = (scene.xmax - scene.xmin) - 1.4
         step_x = span_x / cols
@@ -1001,25 +1127,107 @@ def render_matplotlib(
             x0 = scene.xmin + 0.8 + c_i * step_x
             ly = top_div_y - 0.52 - r_i * row_h
             if sym == "bond":
-                ax.plot([x0, x0 + 0.72], [ly, ly], color=col, lw=2.4 * max(0.7, font_scale), solid_capstyle="round", zorder=5)
-                ax.add_patch(Circle((x0, ly), 0.13, facecolor=th.element_colors["N"], edgecolor="#111", lw=0.5, zorder=6))
-                ax.add_patch(Circle((x0 + 0.72, ly), 0.13, facecolor=th.element_colors["C"], edgecolor="#111", lw=0.5, zorder=6))
+                ax.plot(
+                    [x0, x0 + 0.72],
+                    [ly, ly],
+                    color=col,
+                    lw=2.4 * max(0.7, font_scale),
+                    solid_capstyle="round",
+                    zorder=5,
+                )
+                ax.add_patch(
+                    Circle(
+                        (x0, ly),
+                        0.13,
+                        facecolor=th.element_colors["N"],
+                        edgecolor="#111",
+                        lw=0.5,
+                        zorder=6,
+                    )
+                )
+                ax.add_patch(
+                    Circle(
+                        (x0 + 0.72, ly),
+                        0.13,
+                        facecolor=th.element_colors["C"],
+                        edgecolor="#111",
+                        lw=0.5,
+                        zorder=6,
+                    )
+                )
             elif sym == "hbond":
-                ax.plot([x0, x0 + 0.72], [ly, ly], color=col, lw=1.5 * max(0.7, font_scale), ls=(0, (4, 3)), zorder=5)
-                ax.add_patch(Circle((x0, ly), 0.12, facecolor=th.element_colors["N"], edgecolor="#111", lw=0.5, zorder=6))
-                ax.add_patch(Circle((x0 + 0.72, ly), 0.12, facecolor=th.element_colors["O"], edgecolor="#111", lw=0.5, zorder=6))
+                ax.plot(
+                    [x0, x0 + 0.72],
+                    [ly, ly],
+                    color=col,
+                    lw=1.5 * max(0.7, font_scale),
+                    ls=(0, (4, 3)),
+                    zorder=5,
+                )
+                ax.add_patch(
+                    Circle(
+                        (x0, ly),
+                        0.12,
+                        facecolor=th.element_colors["N"],
+                        edgecolor="#111",
+                        lw=0.5,
+                        zorder=6,
+                    )
+                )
+                ax.add_patch(
+                    Circle(
+                        (x0 + 0.72, ly),
+                        0.12,
+                        facecolor=th.element_colors["O"],
+                        edgecolor="#111",
+                        lw=0.5,
+                        zorder=6,
+                    )
+                )
             elif sym == "metal":
-                ax.plot([x0, x0 + 0.72], [ly, ly], color=col, lw=1.5 * max(0.7, font_scale), ls=(0, (2, 2.5)), zorder=5)
-                ax.add_patch(Circle((x0 + 0.36, ly), 0.14, facecolor=th.element_colors["METAL"], edgecolor="#111", lw=0.5, zorder=6))
+                ax.plot(
+                    [x0, x0 + 0.72],
+                    [ly, ly],
+                    color=col,
+                    lw=1.5 * max(0.7, font_scale),
+                    ls=(0, (2, 2.5)),
+                    zorder=5,
+                )
+                ax.add_patch(
+                    Circle(
+                        (x0 + 0.36, ly),
+                        0.14,
+                        facecolor=th.element_colors["METAL"],
+                        edgecolor="#111",
+                        lw=0.5,
+                        zorder=6,
+                    )
+                )
             elif sym == "arc":
-                pts_lg, spokes_lg = _spoked_arc_geometry(x0 + 0.36, ly - 0.10, 0.24, 90.0, 120.0, 6, 0.13)
+                pts_lg, spokes_lg = _spoked_arc_geometry(
+                    x0 + 0.36, ly - 0.10, 0.24, 90.0, 120.0, 6, 0.13
+                )
                 lxs, lys = zip(*pts_lg, strict=True)
                 ax.plot(lxs, lys, color=col, lw=1.3, solid_capstyle="round", zorder=5)
                 for sx0, sy0, sx1, sy1 in spokes_lg:
-                    ax.plot([sx0, sx1], [sy0, sy1], color=col, lw=0.85, solid_capstyle="round", zorder=5)
+                    ax.plot(
+                        [sx0, sx1], [sy0, sy1], color=col, lw=0.85, solid_capstyle="round", zorder=5
+                    )
             elif sym == "sasa":
-                ax.add_patch(Circle((x0 + 0.36, ly), 0.22, facecolor=col, edgecolor="none", alpha=0.45, zorder=5))
-                ax.add_patch(Circle((x0 + 0.36, ly), 0.11, facecolor=th.element_colors["C"], edgecolor="none", zorder=6))
+                ax.add_patch(
+                    Circle(
+                        (x0 + 0.36, ly), 0.22, facecolor=col, edgecolor="none", alpha=0.45, zorder=5
+                    )
+                )
+                ax.add_patch(
+                    Circle(
+                        (x0 + 0.36, ly),
+                        0.11,
+                        facecolor=th.element_colors["C"],
+                        edgecolor="none",
+                        zorder=6,
+                    )
+                )
             ax.text(
                 x0 + 0.92,
                 ly,
@@ -1060,7 +1268,9 @@ def save_scene(
     elif ext in (".png", ".pdf"):
         render_matplotlib(scene, out, theme=theme, dpi=dpi)
     else:
-        raise ValueError(f"Unsupported output extension {ext!r}; use .ps, .eps, .svg, .pdf, or .png")
+        raise ValueError(
+            f"Unsupported output extension {ext!r}; use .ps, .eps, .svg, .pdf, or .png"
+        )
     return out
 
 

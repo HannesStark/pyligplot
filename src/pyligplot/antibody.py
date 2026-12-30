@@ -173,19 +173,29 @@ def _score_v_domain_candidate(
     has_vh_lew = any(m in fr2 for m in ("LEW", "MGW", "VGW", "LGW", "IEW", "VEW"))
     has_vhh_hallmark = any(m in fr2 for m in ("ERE", "QRE", "KERE", "EKE", "FER", "YER", "QRL"))
     if len(fr2) >= 4:
-        if fr2[1] in ("V", "I", "F", "Y", "L", "M", "A") and fr2[2] in ("R", "K") and fr2[3] in ("Q", "K", "H", "R"):
+        if (
+            fr2[1] in ("V", "I", "F", "Y", "L", "M", "A")
+            and fr2[2] in ("R", "K")
+            and fr2[3] in ("Q", "K", "H", "R")
+        ):
             heavy_score += 4.5
             # Only flag VHH from W[FY]R when canonical VH GLEW/MGW/VGW is absent (prevents misclassifying Fab VH!)
             if fr2[1] in ("F", "Y") and fr2[2] == "R" and not has_vh_lew:
                 vhh_hint = True
-        if fr2[1] in ("Y", "F", "L", "H") and fr2[2] in ("Q", "K", "L") and fr2[3] in ("Q", "K", "H", "R"):
+        if (
+            fr2[1] in ("Y", "F", "L", "H")
+            and fr2[2] in ("Q", "K", "L")
+            and fr2[3] in ("Q", "K", "H", "R")
+        ):
             light_score += 4.5
     if has_vh_lew:
         heavy_score += 3.5
     if has_vhh_hallmark:
         heavy_score += 4.5
         vhh_hint = True
-    if any(m in fr2 for m in ("LLI", "KLL", "PKL", "PQA", "PGK", "PGQ", "VIY", "LIY", "IIY", "MIY")):
+    if any(
+        m in fr2 for m in ("LLI", "KLL", "PKL", "PQA", "PGK", "PGQ", "VIY", "LIY", "IIY", "MIY")
+    ):
         light_score += 3.5
 
     # FR3 immediately preceding Cys104 (YYC / YFC / FYC / VYC / HWC)
@@ -210,7 +220,11 @@ def _score_v_domain_candidate(
         if 10 <= span_cw <= 20:
             light_score += 1.0
 
-    if c2 + 2 < n and seq[c2 + 1] in ("A", "T", "V", "S", "G") and seq[c2 + 2] in ("R", "K", "S", "T", "G", "H"):
+    if (
+        c2 + 2 < n
+        and seq[c2 + 1] in ("A", "T", "V", "S", "G")
+        and seq[c2 + 2] in ("R", "K", "S", "T", "G", "H")
+    ):
         heavy_score += 1.5
 
     if heavy_score >= light_score:
@@ -245,7 +259,11 @@ def _find_v_domains(seq: str) -> list[_VDomainHit]:
     # Collect (first_present_fr4_idx, missing_prefix) candidates
     fr4_candidates: dict[tuple[int, int], None] = {}
     for i in range(n - 3):
-        if seq[i] in ("W", "F", "L", "V", "Y", "I", "H") and seq[i + 1] == "G" and seq[i + 3] in ("G", "A", "S"):
+        if (
+            seq[i] in ("W", "F", "L", "V", "Y", "I", "H")
+            and seq[i + 1] == "G"
+            and seq[i + 3] in ("G", "A", "S")
+        ):
             fr4_candidates[(i, 0)] = None
 
     # Disordered FR4 starts (e.g. camelid VHH 7C8W ...HYDY|QGTQVTVS or 6X03 ...CAA|GQGTQVTVS):
@@ -253,7 +271,11 @@ def _find_v_domains(seq: str) -> list[_VDomainHit]:
     for pat in (_FR4_HEAVY_TAIL_RE, _FR4_LIGHT_TAIL_RE):
         for m in pat.finditer(seq):
             ms = m.start()
-            if ms >= 2 and seq[ms - 2] in ("W", "F", "L", "V", "Y", "I", "H") and seq[ms - 1] == "G":
+            if (
+                ms >= 2
+                and seq[ms - 2] in ("W", "F", "L", "V", "Y", "I", "H")
+                and seq[ms - 1] == "G"
+            ):
                 continue  # Already covered as intact (ms - 2, 0)
             if ms >= 1 and seq[ms - 1] == "G":
                 fr4_candidates[(ms - 1, 1)] = None
@@ -697,7 +719,11 @@ def annotate_antibody_chain(
             # Apply pre-numbered H/L ranges per detected domain boundary without altering PDB numbering
             for d_i, h in enumerate(hits):
                 d_lo = max(0, h.cys1 - 22) if d_i == 0 else max(0, hits[d_i - 1].fr4 + 1)
-                d_hi = min(len(residues) - 1, h.fr4 + 11) if d_i == len(hits) - 1 else min(len(residues) - 1, hits[d_i + 1].cys1 - 1)
+                d_hi = (
+                    min(len(residues) - 1, h.fr4 + 11)
+                    if d_i == len(hits) - 1
+                    else min(len(residues) - 1, hits[d_i + 1].cys1 - 1)
+                )
                 ranges = _PRENUM_RANGES[scheme][h.chain_type]
                 for idx in range(d_lo, d_hi + 1):
                     rk = residues[idx]
@@ -775,7 +801,9 @@ def annotate_antibody_chain(
     )
 
 
-def _chain_contact_count(structure: LoadedStructure, ch_a: str, ch_b: str, cutoff: float = 5.0) -> int:
+def _chain_contact_count(
+    structure: LoadedStructure, ch_a: str, ch_b: str, cutoff: float = 5.0
+) -> int:
     """Count heavy-atom pairs within cutoff between polymer chains ch_a and ch_b."""
     ra = structure.chain_residues(ch_a, polymer_only=True)
     rb = structure.chain_residues(ch_b, polymer_only=True)
@@ -814,10 +842,14 @@ def detect_antibody_antigen(
 
     # Reject contradictory explicit chain assignments (e.g. heavy==light or antibody chain also in antigen)
     if heavy is not None and light is not None and heavy == light:
-        raise ValueError(f"Heavy and light chain cannot be the same chain ({heavy!r}); omit --light for an scFv.")
+        raise ValueError(
+            f"Heavy and light chain cannot be the same chain ({heavy!r}); omit --light for an scFv."
+        )
     overlap_ab_ag = ({heavy, light} - {None}) & set(requested_ag)
     if overlap_ab_ag:
-        raise ValueError(f"Chain(s) {sorted(overlap_ab_ag)} cannot be assigned to both antibody and antigen.")
+        raise ValueError(
+            f"Chain(s) {sorted(overlap_ab_ag)} cannot be assigned to both antibody and antigen."
+        )
 
     if heavy is not None or light is not None:
         if heavy is not None:
@@ -829,7 +861,9 @@ def detect_antibody_antigen(
                 structure, heavy, scheme=scheme, forced_type="H", pre_numbered=pre_numbered
             )
             if ann_h is None:
-                raise ValueError(f"Heavy chain {heavy!r} has no polymer residues in {structure.name}.")
+                raise ValueError(
+                    f"Heavy chain {heavy!r} has no polymer residues in {structure.name}."
+                )
             annotations.append(ann_h)
             ab_chains.append(heavy)
         if light is not None:
@@ -841,7 +875,9 @@ def detect_antibody_antigen(
                 structure, light, scheme=scheme, forced_type="L", pre_numbered=pre_numbered
             )
             if ann_l is None:
-                raise ValueError(f"Light chain {light!r} has no polymer residues in {structure.name}.")
+                raise ValueError(
+                    f"Light chain {light!r} has no polymer residues in {structure.name}."
+                )
             annotations.append(ann_l)
             ab_chains.append(light)
     else:
@@ -906,14 +942,20 @@ def detect_antibody_antigen(
                             ordered_residues=ah.ordered_residues,
                             method=ah.method,
                         )
-                h_contacts = sum(_chain_contact_count(structure, eff_h.chain_id, ag) for ag in target_ag)
+                h_contacts = sum(
+                    _chain_contact_count(structure, eff_h.chain_id, ag) for ag in target_ag
+                )
                 l_contacts = (
                     sum(_chain_contact_count(structure, paired_l.chain_id, ag) for ag in target_ag)
                     if paired_l is not None
                     else 0
                 )
                 total_contacts = h_contacts + l_contacts
-                score = (1 if total_contacts > 0 else 0, total_contacts, 1 if eff_h.chain_id == "H" else 0)
+                score = (
+                    1 if total_contacts > 0 else 0,
+                    total_contacts,
+                    1 if eff_h.chain_id == "H" else 0,
+                )
                 if score > best_score:
                     best_score = score
                     best_pair = (eff_h, paired_l)
@@ -927,14 +969,18 @@ def detect_antibody_antigen(
         elif detected_scfv:
             best_scfv = max(
                 detected_scfv,
-                key=lambda a: sum(_chain_contact_count(structure, a.chain_id, ag) for ag in target_ag),
+                key=lambda a: sum(
+                    _chain_contact_count(structure, a.chain_id, ag) for ag in target_ag
+                ),
             )
             annotations.append(best_scfv)
             ab_chains.append(best_scfv.chain_id)
         elif detected_l:
             best_l = max(
                 detected_l,
-                key=lambda a: sum(_chain_contact_count(structure, a.chain_id, ag) for ag in target_ag),
+                key=lambda a: sum(
+                    _chain_contact_count(structure, a.chain_id, ag) for ag in target_ag
+                ),
             )
             annotations.append(best_l)
             ab_chains.append(best_l.chain_id)

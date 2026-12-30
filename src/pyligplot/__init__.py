@@ -11,7 +11,14 @@ from pyligplot.models import (
     ResidueKey,
     Scene2D,
 )
-from pyligplot.render import CLASSIC_THEME, MODERN_THEME, Theme, render_postscript, render_svg, save_scene
+from pyligplot.render import (
+    CLASSIC_THEME,
+    MODERN_THEME,
+    Theme,
+    render_postscript,
+    render_svg,
+    save_scene,
+)
 from pyligplot.structure import LoadedStructure, discover_ligands, load_structure
 
 __version__ = "0.1.0"

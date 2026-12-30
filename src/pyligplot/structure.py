@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import gzip
 import io
 import logging
@@ -475,7 +476,9 @@ class LoadedStructure:
     warnings: list[str] = field(default_factory=list)
     source_path: Path | None = None
 
-    def heavy_indices(self, residues: set[ResidueKey] | list[ResidueKey] | tuple[ResidueKey, ...]) -> np.ndarray:
+    def heavy_indices(
+        self, residues: set[ResidueKey] | list[ResidueKey] | tuple[ResidueKey, ...]
+    ) -> np.ndarray:
         """Return heavy-atom indices belonging to the given residues."""
         parts = [self.residue_to_indices[r] for r in residues if r in self.residue_to_indices]
         if not parts:
@@ -625,7 +628,11 @@ def _infer_element_from_atom_name(
     an_nodigit = an.lstrip("0123456789")
     if is_hetero and an in ("CL", "BR", "ZN", "MG", "FE", "MN", "CU", "NI", "SE", "SI"):
         return an
-    if is_hetero and len(an_nodigit) >= 2 and an_nodigit[:2] in ("CL", "BR", "SE", "FE", "ZN", "MG", "MN", "CU"):
+    if (
+        is_hetero
+        and len(an_nodigit) >= 2
+        and an_nodigit[:2] in ("CL", "BR", "SE", "FE", "ZN", "MG", "MN", "CU")
+    ):
         return an_nodigit[:2]
     if an_nodigit:
         c0 = an_nodigit[0]
@@ -651,14 +658,20 @@ def _ensure_pdb_elements(pdb_text: str) -> str:
                 base = line.ljust(78)
                 occ_s = "  1.00" if need_occ else base[54:60]
                 bf_s = "  0.00" if need_bf else base[60:66]
-                el_s = f"{_infer_element_from_atom_name(raw_an, rn, is_het, raw_pdb_name=raw_an):>2s}" if not el_col else base[76:78]
+                el_s = (
+                    f"{_infer_element_from_atom_name(raw_an, rn, is_het, raw_pdb_name=raw_an):>2s}"
+                    if not el_col
+                    else base[76:78]
+                )
                 tail = line[78:] if len(line) > 78 else ""
                 line = f"{base[:54]}{occ_s}{bf_s}{base[66:76]}{el_s}{tail}"
         out_lines.append(line)
     return "\n".join(out_lines) + "\n" if changed else pdb_text
 
 
-def _disambiguate_assembly_copies(atoms: struc.AtomArray) -> tuple[struc.AtomArray, dict[str, list[str]]]:
+def _disambiguate_assembly_copies(
+    atoms: struc.AtomArray,
+) -> tuple[struc.AtomArray, dict[str, list[str]]]:
     """Give repeated symmetry copies from get_assembly() distinct chain IDs (e.g. A, A_2, A_3).
 
     Returns (updated_atoms, orig_chain_to_copy_chains).
@@ -680,7 +693,14 @@ def _disambiguate_assembly_copies(atoms: struc.AtomArray) -> tuple[struc.AtomArr
 
     for i in range(len(atoms)):
         ch = str(chains[i]).strip()
-        sig = (ch, int(res_ids[i]), str(ins_codes[i]), bool(heteros[i]), str(atom_names[i]), str(altlocs[i]))
+        sig = (
+            ch,
+            int(res_ids[i]),
+            str(ins_codes[i]),
+            bool(heteros[i]),
+            str(atom_names[i]),
+            str(altlocs[i]),
+        )
         copy_idx = seen_counts.get(sig, 0)
         seen_counts[sig] = copy_idx + 1
         new_ch = ch if copy_idx == 0 else f"{ch}_{copy_idx + 1}"
@@ -802,7 +822,9 @@ def _resolve_consistent_altlocs(
                 het_arr[old_to_new[old_i]] = new_h
             out.hetero = het_arr
     if n_mixed_slots:
-        notes.append(f"Resolved alternate conformers consistently across {n_mixed_slots} residue slot(s).")
+        notes.append(
+            f"Resolved alternate conformers consistently across {n_mixed_slots} residue slot(s)."
+        )
     return out, notes
 
 
@@ -854,7 +876,11 @@ def _parse_cif_struct_conn(
     s2 = _col("ptnr2_symmetry")
 
     has_alt = "altloc_id" in atoms.get_annotation_categories()
-    atom_alts = np.char.strip(atoms.altloc_id.astype(str)) if has_alt else np.full(len(atoms), "", dtype=object)
+    atom_alts = (
+        np.char.strip(atoms.altloc_id.astype(str))
+        if has_alt
+        else np.full(len(atoms), "", dtype=object)
+    )
     atom_rns = np.char.strip(atoms.res_name.astype(str))
     coords = atoms.coord
 
@@ -867,9 +893,12 @@ def _parse_cif_struct_conn(
             continue
         sym1 = str(s1[idx]).strip()
         sym2 = str(s2[idx]).strip()
-        if not is_assembly and (sym1 not in ("", ".", "?", "1_555") or sym2 not in ("", ".", "?", "1_555")):
-            if sym1 != sym2:
-                continue
+        if (
+            not is_assembly
+            and (sym1 not in ("", ".", "?", "1_555") or sym2 not in ("", ".", "?", "1_555"))
+            and sym1 != sym2
+        ):
+            continue
         r1_s = str(r1[idx]).strip()
         r2_s = str(r2[idx]).strip()
         # In label-field mode (use_author_fields=False), Biotite assigns nonpolymer res_id=1 where label_seq_id is '.'/'?'
@@ -929,7 +958,11 @@ def _parse_pdb_links_and_conect(
 ) -> tuple[list[ExplicitLink], list[tuple[int, int]]]:
     """Parse PDB LINK, SSBOND, and CONECT records with metal, altloc, assembly, and distance validation."""
     has_alt = "altloc_id" in atoms.get_annotation_categories()
-    atom_alts = np.char.strip(atoms.altloc_id.astype(str)) if has_alt else np.full(len(atoms), "", dtype=object)
+    atom_alts = (
+        np.char.strip(atoms.altloc_id.astype(str))
+        if has_alt
+        else np.full(len(atoms), "", dtype=object)
+    )
     atom_rns = np.char.strip(atoms.res_name.astype(str))
     elems = np.char.upper(atoms.element.astype(str))
     coords = atoms.coord
@@ -970,7 +1003,11 @@ def _parse_pdb_links_and_conect(
                     continue
                 for c2_copy in c2_copies:
                     idx2 = atom_lookup.get((c2_copy, r2, ic2, "SG"))
-                    if idx2 is not None and idx1 != idx2 and float(np.linalg.norm(coords[idx1] - coords[idx2])) <= 2.65:
+                    if (
+                        idx2 is not None
+                        and idx1 != idx2
+                        and float(np.linalg.norm(coords[idx1] - coords[idx2])) <= 2.65
+                    ):
                         lo, hi = (idx1, idx2) if idx1 < idx2 else (idx2, idx1)
                         if ("disulf", lo, hi) not in seen_links:
                             seen_links.add(("disulf", lo, hi))
@@ -1035,10 +1072,8 @@ def _parse_pdb_links_and_conect(
             for f in fields:
                 f = f.strip()
                 if f:
-                    try:
+                    with contextlib.suppress(ValueError):
                         nums.append(int(f))
-                    except ValueError:
-                        pass
             if len(nums) >= 2 and nums[0] in serial_to_indices:
                 for i0 in serial_to_indices[nums[0]]:
                     for nb_s in nums[1:]:
@@ -1046,7 +1081,9 @@ def _parse_pdb_links_and_conect(
                             if i0 == j0:
                                 continue
                             el1, el2 = str(elems[i0]), str(elems[j0])
-                            max_d = 3.4 if (el1 in METAL_ELEMENTS or el2 in METAL_ELEMENTS) else 2.65
+                            max_d = (
+                                3.4 if (el1 in METAL_ELEMENTS or el2 in METAL_ELEMENTS) else 2.65
+                            )
                             if float(np.linalg.norm(coords[i0] - coords[j0])) > max_d:
                                 continue
                             lo, hi = (i0, j0) if i0 < j0 else (j0, i0)
@@ -1128,17 +1165,19 @@ def _load_external_ligand_atoms(
 
     # Kekulize a copy so aromatic rings keep alternating DOUBLE/SINGLE bond orders
     kek_mol = Chem.Mol(mol)
-    try:
+    with contextlib.suppress(Exception):
         Chem.Kekulize(kek_mol, clearAromaticFlags=False)
-    except Exception:
-        pass
 
     bond_list = struc.BondList(n)
     for bond, kbond in zip(mol.GetBonds(), kek_mol.GetBonds(), strict=True):
         is_arom = bond.GetIsAromatic()
         kbt = kbond.GetBondType()
         if is_arom:
-            btype = struc.BondType.AROMATIC_DOUBLE if kbt == Chem.BondType.DOUBLE else struc.BondType.AROMATIC_SINGLE
+            btype = (
+                struc.BondType.AROMATIC_DOUBLE
+                if kbt == Chem.BondType.DOUBLE
+                else struc.BondType.AROMATIC_SINGLE
+            )
         elif kbt == Chem.BondType.DOUBLE:
             btype = struc.BondType.DOUBLE
         elif kbt == Chem.BondType.TRIPLE:
@@ -1150,14 +1189,18 @@ def _load_external_ligand_atoms(
     return arr, mol
 
 
-def _build_bond_records(atoms: struc.AtomArray, explicit_links: list[ExplicitLink]) -> list[BondRecord]:
+def _build_bond_records(
+    atoms: struc.AtomArray, explicit_links: list[ExplicitLink]
+) -> list[BondRecord]:
     """Convert Biotite BondList + explicit links into normalized BondRecord list."""
     records: list[BondRecord] = []
     seen: set[tuple[int, int]] = set()
 
     # Record explicit links first so explicit metal/disulfide classification takes precedence
     for link in explicit_links:
-        lo, hi = (link.atom_i, link.atom_j) if link.atom_i < link.atom_j else (link.atom_j, link.atom_i)
+        lo, hi = (
+            (link.atom_i, link.atom_j) if link.atom_i < link.atom_j else (link.atom_j, link.atom_i)
+        )
         if (lo, hi) in seen:
             continue
         seen.add((lo, hi))
@@ -1239,7 +1282,9 @@ def _infer_missing_nonpoly_bonds(
         heavy = [int(i) for i in idxs if str(elems[i]) not in _HYDROGEN_ELEMENTS]
         if len(heavy) <= 1:
             continue
-        if not bool(np.all(atoms.hetero[idxs])) and rk.res_name.upper() in (STANDARD_AA | STANDARD_NA):
+        if not bool(np.all(atoms.hetero[idxs])) and rk.res_name.upper() in (
+            STANDARD_AA | STANDARD_NA
+        ):
             continue
         heavy_set = set(heavy)
         # Find connected components among heavy atoms inside this residue
@@ -1322,10 +1367,16 @@ def _infer_missing_nonpoly_bonds(
     if cap_candidates:
         poly_c_n_by_chain: dict[str, list[tuple[int, str, ResidueKey]]] = {}
         for rk in residue_keys:
-            if rk == external_key or rk.res_name.upper() in WATER_NAMES or rk.res_name.upper() in POLYMER_CAP_NAMES:
+            if (
+                rk == external_key
+                or rk.res_name.upper() in WATER_NAMES
+                or rk.res_name.upper() in POLYMER_CAP_NAMES
+            ):
                 continue
             idxs = residue_to_indices[rk]
-            if bool(np.all(atoms.hetero[idxs])) and rk.res_name.upper() not in (STANDARD_AA | set(MODIFIED_AA_PARENT)):
+            if bool(np.all(atoms.hetero[idxs])) and rk.res_name.upper() not in (
+                STANDARD_AA | set(MODIFIED_AA_PARENT)
+            ):
                 continue
             for i in idxs:
                 an = str(atom_names[int(i)])
@@ -1399,7 +1450,9 @@ def _classify_polymers(
         if not is_het:
             if rn in STANDARD_AA or rn in MODIFIED_AA_PARENT or {"N", "CA", "C"}.issubset(names):
                 prot_res.add(rk)
-            elif rn in STANDARD_NA or {"C4'", "C1'"}.issubset(names) or {"P", "O5'"}.issubset(names):
+            elif (
+                rn in STANDARD_NA or {"C4'", "C1'"}.issubset(names) or {"P", "O5'"}.issubset(names)
+            ):
                 na_res.add(rk)
 
     # Pass 2: propagate along same-chain backbone bonds to absorb HETATM modified residues (PSU, MSE, SEP...) and caps
@@ -1407,7 +1460,12 @@ def _classify_polymers(
     while changed:
         changed = False
         for rk in residue_keys:
-            if rk == external_key or rk in prot_res or rk in na_res or rk.res_name.upper() in WATER_NAMES:
+            if (
+                rk == external_key
+                or rk in prot_res
+                or rk in na_res
+                or rk.res_name.upper() in WATER_NAMES
+            ):
                 continue
             rn = rk.res_name.upper()
             pep_nbs = [nb for nb in pep_adj.get(rk, set()) if nb.chain_id == rk.chain_id]
@@ -1423,7 +1481,9 @@ def _classify_polymers(
                 prot_res.add(rk)
                 changed = True
             elif any(nb in na_res for nb in na_nbs) and (
-                rn in STANDARD_NA or {"C4'", "C1'"}.issubset(names) or {"C3'", "O3'"}.issubset(names)
+                rn in STANDARD_NA
+                or {"C4'", "C1'"}.issubset(names)
+                or {"C3'", "O3'"}.issubset(names)
             ):
                 na_res.add(rk)
                 changed = True
@@ -1445,7 +1505,9 @@ def _compute_sasa_arrays(atoms: struc.AtomArray) -> tuple[np.ndarray, np.ndarray
         return sasa_bound, sasa_rsa
 
     sub = atoms[active_idx]
-    raw_sasa = struc.sasa(sub, probe_radius=1.4, point_number=200, vdw_radii="Single", ignore_ions=False)
+    raw_sasa = struc.sasa(
+        sub, probe_radius=1.4, point_number=200, vdw_radii="Single", ignore_ions=False
+    )
     raw_sasa = np.nan_to_num(raw_sasa, nan=0.0, posinf=0.0, neginf=0.0)
     sasa_bound[active_idx] = raw_sasa
 
@@ -1561,7 +1623,9 @@ def load_structure(
 
     finite_mask = np.all(np.isfinite(atoms.coord), axis=1)
     if not np.all(finite_mask):
-        load_warnings.append(f"Dropped {int((~finite_mask).sum())} atom(s) with non-finite coordinates.")
+        load_warnings.append(
+            f"Dropped {int((~finite_mask).sum())} atom(s) with non-finite coordinates."
+        )
         atoms = atoms[finite_mask]
 
     orig_to_copies: dict[str, list[str]] | None = None
@@ -1595,17 +1659,29 @@ def load_structure(
         # (e.g. Boltz/AF3/Vina ligand named 'LIG'), reject all CCD bonds for that mismatched HETATM residue!
         bad_het_res: set[tuple[str, int, str]] = set()
         for row_i in range(len(raw_ccd)):
-            if same_res[row_i] and bool(atoms.hetero[raw_ccd[row_i, 0]]) and float(dists[row_i]) > 2.35:
+            if (
+                same_res[row_i]
+                and bool(atoms.hetero[raw_ccd[row_i, 0]])
+                and float(dists[row_i]) > 2.35
+            ):
                 i0 = int(raw_ccd[row_i, 0])
                 bad_het_res.add(
-                    (str(atoms.chain_id[i0]).strip(), int(atoms.res_id[i0]), str(atoms.ins_code[i0]).strip())
+                    (
+                        str(atoms.chain_id[i0]).strip(),
+                        int(atoms.res_id[i0]),
+                        str(atoms.ins_code[i0]).strip(),
+                    )
                 )
         keep_mask = (same_res & (dists <= 2.35)) | ((~same_res) & (dists <= 2.25))
         if bad_het_res:
             for row_i in range(len(raw_ccd)):
                 if keep_mask[row_i] and same_res[row_i] and bool(atoms.hetero[raw_ccd[row_i, 0]]):
                     i0 = int(raw_ccd[row_i, 0])
-                    rkey = (str(atoms.chain_id[i0]).strip(), int(atoms.res_id[i0]), str(atoms.ins_code[i0]).strip())
+                    rkey = (
+                        str(atoms.chain_id[i0]).strip(),
+                        int(atoms.res_id[i0]),
+                        str(atoms.ins_code[i0]).strip(),
+                    )
                     if rkey in bad_het_res:
                         keep_mask[row_i] = False
         atoms.bonds = struc.BondList(len(atoms), raw_ccd[keep_mask])
@@ -1653,7 +1729,9 @@ def load_structure(
     link_prio = {"metalc": 3, "disulf": 2, "covale": 1}
     best_link_by_pair: dict[tuple[int, int], ExplicitLink] = {}
     for link in explicit_links:
-        lo, hi = (link.atom_i, link.atom_j) if link.atom_i < link.atom_j else (link.atom_j, link.atom_i)
+        lo, hi = (
+            (link.atom_i, link.atom_j) if link.atom_i < link.atom_j else (link.atom_j, link.atom_i)
+        )
         prev = best_link_by_pair.get((lo, hi))
         if prev is None or link_prio[link.conn_type] > link_prio[prev.conn_type]:
             best_link_by_pair[(lo, hi)] = ExplicitLink(link.conn_type, lo, hi)
@@ -1693,7 +1771,9 @@ def load_structure(
         lig_atoms, lig_mol = _load_external_ligand_atoms(
             ext_path, chain_id=chosen_chain, res_name=eff_resname, res_id=1
         )
-        common_cats = set(atoms.get_annotation_categories()) & set(lig_atoms.get_annotation_categories())
+        common_cats = set(atoms.get_annotation_categories()) & set(
+            lig_atoms.get_annotation_categories()
+        )
         for cat in list(atoms.get_annotation_categories()):
             if cat not in common_cats:
                 atoms.del_annotation(cat)
@@ -1722,11 +1802,18 @@ def load_structure(
         residue_to_list[rk].append(i)
         atom_to_residue.append(rk)
 
-    residue_to_indices = {rk: np.asarray(idxs, dtype=np.int64) for rk, idxs in residue_to_list.items()}
+    residue_to_indices = {
+        rk: np.asarray(idxs, dtype=np.int64) for rk, idxs in residue_to_list.items()
+    }
 
     # Infer missing intra-residue bonds (non-CCD ligands), inter-residue non-polymer bonds, and cap bonds
     inferred_edges = _infer_missing_nonpoly_bonds(
-        atoms, residue_keys, residue_to_indices, atom_to_residue, explicit_metal_pairs, external_ligand_key
+        atoms,
+        residue_keys,
+        residue_to_indices,
+        atom_to_residue,
+        explicit_metal_pairs,
+        external_ligand_key,
     )
     for lo, hi in inferred_edges:
         atoms.bonds.add_bond(lo, hi, struc.BondType.SINGLE)
@@ -1802,9 +1889,8 @@ def discover_ligands(
         elif ra in non_poly_set and structure.is_polymer_residue(rb):
             if not structure.is_metal(ra):
                 covalent_to_poly.add(ra)
-        elif rb in non_poly_set and structure.is_polymer_residue(ra):
-            if not structure.is_metal(rb):
-                covalent_to_poly.add(rb)
+        elif rb in non_poly_set and structure.is_polymer_residue(ra) and not structure.is_metal(rb):
+            covalent_to_poly.add(rb)
 
     visited: set[ResidueKey] = set()
     candidates: list[LigandCandidate] = []
@@ -1829,7 +1915,9 @@ def discover_ligands(
                 "buffer_salt",
                 "water",
             ] = "buffer_salt" if is_salt else "catalytic_metal"
-            candidates.append(LigandCandidate((rk,), cat, len(structure.heavy_indices([rk])), False))
+            candidates.append(
+                LigandCandidate((rk,), cat, len(structure.heavy_indices([rk])), False)
+            )
             continue
 
         comp: list[ResidueKey] = []
@@ -1901,7 +1989,9 @@ def select_ligand_residues(
             elif len(parts) == 3:
                 c_spec, rn_spec, r_spec = parts
             else:
-                raise ValueError(f"Invalid residue spec {spec!r}; expected CHAIN:RESID or CHAIN:RESNAME:RESID")
+                raise ValueError(
+                    f"Invalid residue spec {spec!r}; expected CHAIN:RESID or CHAIN:RESNAME:RESID"
+                )
             r_num_str = r_spec
             ins_spec = ""
             if r_spec and r_spec[-1].isalpha():
@@ -1930,7 +2020,9 @@ def select_ligand_residues(
             and (res_id is None or rk.res_id == res_id)
         ]
         if not matches:
-            raise ValueError(f"Ligand {ligand!r} (chain={chain}, res_id={res_id}) not found in {structure.name}")
+            raise ValueError(
+                f"Ligand {ligand!r} (chain={chain}, res_id={res_id}) not found in {structure.name}"
+            )
         # Prefer non-polymer matches over polymer matches (e.g. VAL 317 over polymer VAL 7 in 3TMN)
         non_poly_matches = [rk for rk in matches if not structure.is_polymer_residue(rk)]
         seed = non_poly_matches[0] if non_poly_matches else matches[0]
@@ -1975,7 +2067,9 @@ def parse_domain_spec(structure: LoadedStructure, spec: str) -> list[ResidueKey]
     single negative residues (``-5:A``), insertion codes (``1-100A:H``), and multi-range
     domains (``1-136:A,338-371:A`` or ``1-136 A & 338-371 A``).
     """
-    tokens = [t.strip() for chunk in spec.replace("&", ",").split(",") for t in [chunk] if t.strip()]
+    tokens = [
+        t.strip() for chunk in spec.replace("&", ",").split(",") for t in [chunk] if t.strip()
+    ]
     if not tokens:
         raise ValueError(f"Empty domain specification: {spec!r}")
 
@@ -2030,7 +2124,9 @@ def build_rdkit_mol_for_residues(
     heavy_idx_override: np.ndarray | None = None,
 ) -> tuple[Chem.Mol | None, dict[int, int]]:
     """Construct an RDKit Mol for a set of residues (or truncated heavy-atom subset)."""
-    heavy_idx = heavy_idx_override if heavy_idx_override is not None else structure.heavy_indices(residues)
+    heavy_idx = (
+        heavy_idx_override if heavy_idx_override is not None else structure.heavy_indices(residues)
+    )
     if len(heavy_idx) == 0:
         return None, {}
 
@@ -2047,12 +2143,13 @@ def build_rdkit_mol_for_residues(
                         with BlockLogs():
                             mol = AllChem.AssignBondOrdersFromTemplate(tmpl, mol)
                     except Exception as exc:
-                        logger.debug("AssignBondOrdersFromTemplate failed on external mol for %s: %s", smiles, exc)
-            with BlockLogs():
-                try:
-                    Chem.SanitizeMol(mol)
-                except Exception:
-                    pass
+                        logger.debug(
+                            "AssignBondOrdersFromTemplate failed on external mol for %s: %s",
+                            smiles,
+                            exc,
+                        )
+            with BlockLogs(), contextlib.suppress(Exception):
+                Chem.SanitizeMol(mol)
             return mol, {i: int(heavy_idx[i]) for i in range(len(heavy_idx))}
 
     rw = Chem.RWMol()

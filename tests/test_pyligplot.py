@@ -109,7 +109,10 @@ def test_3tmn_hetero_dipeptide_no_fake_polymer_bond(tmp_path: Path) -> None:
     )
     _assert_valid_outputs([out])
     # Must unify Val317-Trp318 dipeptide AND catch Val317 N -- Asn112 OD1 (2.81 A)
-    hb_pairs = {(h.residue_a.res_name, h.atom_name_a, h.residue_b.label(), h.atom_name_b) for h in res.contacts.hbonds}
+    hb_pairs = {
+        (h.residue_a.res_name, h.atom_name_a, h.residue_b.label(), h.atom_name_b)
+        for h in res.contacts.hbonds
+    }
     assert ("VAL", "N", "Asn112(E)", "OD1") in hb_pairs
     assert ("VAL", "N", "Ala113(E)", "O") in hb_pairs
     assert ("TRP", "NE1", "Asn111(E)", "O") in hb_pairs
@@ -287,25 +290,45 @@ def test_parse_domain_spec_multirange_and_negative_resids(tmp_path: Path) -> Non
 
 def test_scfv_and_vhh_antibody_annotation(tmp_path: Path) -> None:
     # Real camelid VHH sequence (contains EREF FR2 hallmark + Cys22/Trp36/Cys96/WGQG)
-    vhh_seq = (
-        "QVQLQESGGGLVQAGGSLRLSCAASGRTFSSYAMGWFRQAPGKEREFVAAISWSGGSTYYADSVKGRFTISRDNAKNTVYLQMNSLKPEDTAVYYCAADRRGYYGSGSYDYWGQGTQVTVSS"
-    )
+    vhh_seq = "QVQLQESGGGLVQAGGSLRLSCAASGRTFSSYAMGWFRQAPGKEREFVAAISWSGGSTYYADSVKGRFTISRDNAKNTVYLQMNSLKPEDTAVYYCAADRRGYYGSGSYDYWGQGTQVTVSS"
     aa1_to_3 = {
-        "A": "ALA", "R": "ARG", "N": "ASN", "D": "ASP", "C": "CYS",
-        "Q": "GLN", "E": "GLU", "G": "GLY", "H": "HIS", "I": "ILE",
-        "L": "LEU", "K": "LYS", "M": "MET", "F": "PHE", "P": "PRO",
-        "S": "SER", "T": "THR", "W": "TRP", "Y": "TYR", "V": "VAL",
+        "A": "ALA",
+        "R": "ARG",
+        "N": "ASN",
+        "D": "ASP",
+        "C": "CYS",
+        "Q": "GLN",
+        "E": "GLU",
+        "G": "GLY",
+        "H": "HIS",
+        "I": "ILE",
+        "L": "LEU",
+        "K": "LYS",
+        "M": "MET",
+        "F": "PHE",
+        "P": "PRO",
+        "S": "SER",
+        "T": "THR",
+        "W": "TRP",
+        "Y": "TYR",
+        "V": "VAL",
     }
     lines = []
     aid = 1
     for i, ch in enumerate(vhh_seq, start=1):
         rn = aa1_to_3[ch]
         x = i * 3.8
-        lines.append(f"ATOM  {aid:5d}  N   {rn} H{i:4d}    {x:8.3f}   0.000   0.000  1.00 20.00           N")
+        lines.append(
+            f"ATOM  {aid:5d}  N   {rn} H{i:4d}    {x:8.3f}   0.000   0.000  1.00 20.00           N"
+        )
         aid += 1
-        lines.append(f"ATOM  {aid:5d}  CA  {rn} H{i:4d}    {x+1.4:8.3f}   0.000   0.000  1.00 20.00           C")
+        lines.append(
+            f"ATOM  {aid:5d}  CA  {rn} H{i:4d}    {x + 1.4:8.3f}   0.000   0.000  1.00 20.00           C"
+        )
         aid += 1
-        lines.append(f"ATOM  {aid:5d}  C   {rn} H{i:4d}    {x+2.0:8.3f}   1.400   0.000  1.00 20.00           C")
+        lines.append(
+            f"ATOM  {aid:5d}  C   {rn} H{i:4d}    {x + 2.0:8.3f}   1.400   0.000  1.00 20.00           C"
+        )
         aid += 1
     pdb = _write_synthetic_pdb(tmp_path, "vhh.pdb", lines)
     st = load_structure(pdb)
@@ -317,16 +340,27 @@ def test_scfv_and_vhh_antibody_annotation(tmp_path: Path) -> None:
 
 
 @pytest.mark.skipif(not (REF_PDBS / "4EPE.cif.gz").exists(), reason="Reference PDB 4EPE not staged")
-def test_default_dimplot_and_antibody_only_bridging_waters_and_no_cross_row_slashes(tmp_path: Path) -> None:
+def test_default_dimplot_and_antibody_only_bridging_waters_and_no_cross_row_slashes(
+    tmp_path: Path,
+) -> None:
     # Default ContactParams has include_waters=True, filter_waters=True
     res_4epe = dimplot(REF_PDBS / "4EPE.cif.gz", "A", "C", tmp_path / "4epe_w.svg")
     d1_set = set(parse_domain_spec(res_4epe.structure, "A"))
     d2_set = set(parse_domain_spec(res_4epe.structure, "C"))
     # Every water in DIMPLOT must bridge BOTH Domain 1 and Domain 2
     for w_rk in res_4epe.contacts.waters:
-        links_a = [r for r in res_4epe.contacts.water_hbonds if r.residue_b == w_rk and r.residue_a in d1_set]
-        links_b = [r for r in res_4epe.contacts.water_hbonds if r.residue_a == w_rk and r.residue_b in d2_set]
+        links_a = [
+            r
+            for r in res_4epe.contacts.water_hbonds
+            if r.residue_b == w_rk and r.residue_a in d1_set
+        ]
+        links_b = [
+            r
+            for r in res_4epe.contacts.water_hbonds
+            if r.residue_a == w_rk and r.residue_b in d2_set
+        ]
         assert links_a and links_b, f"Non-bridging water leaked into DIMPLOT: {w_rk}"
+
     def _assert_no_cross_row_slashes(res) -> None:
         div_ys = [d.y1 for d in res.scene.dividers]
         for ln in res.scene.interaction_lines:
@@ -341,13 +375,23 @@ def test_default_dimplot_and_antibody_only_bridging_waters_and_no_cross_row_slas
     _assert_no_cross_row_slashes(res_4epe)
 
     if (REF_PDBS / "1BJ1.cif.gz").exists():
-        res_1bj1 = antibody(REF_PDBS / "1BJ1.cif.gz", tmp_path / "1bj1_w.svg", heavy="H", light="L", antigen="W")
+        res_1bj1 = antibody(
+            REF_PDBS / "1BJ1.cif.gz", tmp_path / "1bj1_w.svg", heavy="H", light="L", antigen="W"
+        )
         ag_set = set(parse_domain_spec(res_1bj1.structure, "W"))
         ab_set = set(parse_domain_spec(res_1bj1.structure, "H,L"))
         # Every retained water must truly bridge BOTH Antigen and Antibody (zero surface-only waters!)
         for w_rk in res_1bj1.contacts.waters:
-            la = [r for r in res_1bj1.contacts.water_hbonds if r.residue_b == w_rk and r.residue_a in ag_set]
-            lb = [r for r in res_1bj1.contacts.water_hbonds if r.residue_a == w_rk and r.residue_b in ab_set]
+            la = [
+                r
+                for r in res_1bj1.contacts.water_hbonds
+                if r.residue_b == w_rk and r.residue_a in ag_set
+            ]
+            lb = [
+                r
+                for r in res_1bj1.contacts.water_hbonds
+                if r.residue_a == w_rk and r.residue_b in ab_set
+            ]
             assert la and lb, f"Non-bridging water leaked into 1BJ1 antibody diagram: {w_rk}"
         _assert_no_cross_row_slashes(res_1bj1)
 
@@ -356,7 +400,9 @@ def test_default_dimplot_and_antibody_only_bridging_waters_and_no_cross_row_slas
         _assert_no_cross_row_slashes(res_1n8z)
 
 
-def test_external_sdf_no_ccd_lig_corruption_aromatic_double_bonds_and_isotope(tmp_path: Path) -> None:
+def test_external_sdf_no_ccd_lig_corruption_aromatic_double_bonds_and_isotope(
+    tmp_path: Path,
+) -> None:
     # Receptor already containing an internal LIG residue so shadowing is also tested
     rec = _write_synthetic_pdb(
         tmp_path,
@@ -423,7 +469,9 @@ def test_non_ccd_ligand_bonds_and_smiles_no_carbonyl_donor(tmp_path: Path) -> No
     # Without SMILES, geometric bond inference must still draw all 3 heavy bonds
     assert len([b for b in res_nosmi.scene.bonds if b.role == "ligand"]) == 3
 
-    res_smi = ligplot(pdb, ligand="ZZZ", smiles="CC(=O)C", params=ContactParams(include_waters=False))
+    res_smi = ligplot(
+        pdb, ligand="ZZZ", smiles="CC(=O)C", params=ContactParams(include_waters=False)
+    )
     lig_bonds = [b for b in res_smi.scene.bonds if b.role == "ligand"]
     assert len(lig_bonds) == 3
     assert sum(1 for b in lig_bonds if b.order == 2) == 1
@@ -450,7 +498,9 @@ def test_hydride_multi_h_planar_amide_and_flanking_backbone(tmp_path: Path) -> N
             "HETATM   12  C2  ACT Z   1      0.300  -1.920   4.800  1.00 20.00           C",
         ],
     )
-    res_asn = ligplot(pdb_asn, ligand="ACT", params=ContactParams(include_waters=False, include_salts=True))
+    res_asn = ligplot(
+        pdb_asn, ligand="ACT", params=ContactParams(include_waters=False, include_salts=True)
+    )
     assert not any(h.atom_name_b == "ND2" for h in res_asn.contacts.hbonds)
 
     # 2) Symmetric R2NH2+ (dimethylammonium) making TWO H-bonds must keep BOTH hydrogens
@@ -458,7 +508,9 @@ def test_hydride_multi_h_planar_amide_and_flanking_backbone(tmp_path: Path) -> N
     AllChem.EmbedMolecule(mol_dma, randomSeed=3)
     conf = mol_dma.GetConformer()
     n_idx = next(a.GetIdx() for a in mol_dma.GetAtoms() if a.GetAtomicNum() == 7)
-    h_idxs = [nb.GetIdx() for nb in mol_dma.GetAtomWithIdx(n_idx).GetNeighbors() if nb.GetAtomicNum() == 1]
+    h_idxs = [
+        nb.GetIdx() for nb in mol_dma.GetAtomWithIdx(n_idx).GetNeighbors() if nb.GetAtomicNum() == 1
+    ]
     assert len(h_idxs) == 2
     n_pt = conf.GetAtomPosition(n_idx)
     h1_pt = conf.GetAtomPosition(h_idxs[0])
@@ -481,10 +533,10 @@ def test_hydride_multi_h_planar_amide_and_flanking_backbone(tmp_path: Path) -> N
         tmp_path,
         "dma_rec.pdb",
         [
-            f"ATOM      1  CA  GLY A  10    {c1[0]+1.5:8.3f}{c1[1]:8.3f}{c1[2]:8.3f}  1.00 20.00           C",
+            f"ATOM      1  CA  GLY A  10    {c1[0] + 1.5:8.3f}{c1[1]:8.3f}{c1[2]:8.3f}  1.00 20.00           C",
             f"ATOM      2  C   GLY A  10    {c1[0]:8.3f}{c1[1]:8.3f}{c1[2]:8.3f}  1.00 20.00           C",
             f"ATOM      3  O   GLY A  10    {o1[0]:8.3f}{o1[1]:8.3f}{o1[2]:8.3f}  1.00 20.00           O",
-            f"ATOM      4  CA  GLY B  20    {c2[0]+1.5:8.3f}{c2[1]:8.3f}{c2[2]:8.3f}  1.00 20.00           C",
+            f"ATOM      4  CA  GLY B  20    {c2[0] + 1.5:8.3f}{c2[1]:8.3f}{c2[2]:8.3f}  1.00 20.00           C",
             f"ATOM      5  C   GLY B  20    {c2[0]:8.3f}{c2[1]:8.3f}{c2[2]:8.3f}  1.00 20.00           C",
             f"ATOM      6  O   GLY B  20    {o2[0]:8.3f}{o2[1]:8.3f}{o2[2]:8.3f}  1.00 20.00           O",
         ],
@@ -527,10 +579,10 @@ def test_chemistry_uridine_nitro_salt_disulfide_and_ace_cap(tmp_path: Path) -> N
         tmp_path,
         "rec_nb.pdb",
         [
-            f"ATOM      1  CG  ASP A   1    {n_pt.x+3.5:8.3f}{n_pt.y+1.2:8.3f}{n_pt.z:8.3f}  1.00 20.00           C",
-            f"ATOM      2  OD1 ASP A   1    {n_pt.x+3.2:8.3f}{n_pt.y:8.3f}{n_pt.z:8.3f}  1.00 20.00           O",
-            f"ATOM      3  CE  LYS A   2    {n_pt.x-3.5:8.3f}{n_pt.y+1.4:8.3f}{n_pt.z:8.3f}  1.00 20.00           C",
-            f"ATOM      4  NZ  LYS A   2    {n_pt.x-3.2:8.3f}{n_pt.y:8.3f}{n_pt.z:8.3f}  1.00 20.00           N",
+            f"ATOM      1  CG  ASP A   1    {n_pt.x + 3.5:8.3f}{n_pt.y + 1.2:8.3f}{n_pt.z:8.3f}  1.00 20.00           C",
+            f"ATOM      2  OD1 ASP A   1    {n_pt.x + 3.2:8.3f}{n_pt.y:8.3f}{n_pt.z:8.3f}  1.00 20.00           O",
+            f"ATOM      3  CE  LYS A   2    {n_pt.x - 3.5:8.3f}{n_pt.y + 1.4:8.3f}{n_pt.z:8.3f}  1.00 20.00           C",
+            f"ATOM      4  NZ  LYS A   2    {n_pt.x - 3.2:8.3f}{n_pt.y:8.3f}{n_pt.z:8.3f}  1.00 20.00           N",
         ],
     )
     res_nb = ligplot(rec_nb, ligand_file=sdf_nb, params=ContactParams(include_waters=False))
@@ -552,11 +604,18 @@ def test_chemistry_uridine_nitro_salt_disulfide_and_ace_cap(tmp_path: Path) -> N
     res_sb = dimplot(pdb_sb, "A", "B", params=ContactParams(include_waters=False))
     assert len(res_sb.contacts.salt_bridges) == 1
     sb = res_sb.contacts.salt_bridges[0]
-    assert not any((h.atom_a, h.atom_b) == (sb.atom_a, sb.atom_b) for h in res_sb.contacts.hydrophobic)
+    assert not any(
+        (h.atom_a, h.atom_b) == (sb.atom_a, sb.atom_b) for h in res_sb.contacts.hydrophobic
+    )
 
     # 4) Disulfide Cys173 SG in 1N8Z must NOT donate H-bonds
     if (REF_PDBS / "1N8Z.cif.gz").exists():
-        res_ss = dimplot(REF_PDBS / "1N8Z.cif.gz", "165-175:C", "176-190:C", params=ContactParams(include_waters=False))
+        res_ss = dimplot(
+            REF_PDBS / "1N8Z.cif.gz",
+            "165-175:C",
+            "176-190:C",
+            params=ContactParams(include_waters=False),
+        )
         assert not any(
             h.residue_a.res_name == "CYS" and h.atom_name_a == "SG" and h.donor_side == "a"
             for h in res_ss.contacts.hbonds
@@ -628,7 +687,9 @@ def test_antibody_scheme_numbers_boundaries_prenumbered_scfv_and_validation(tmp_
         st_1bj1 = load_structure(REF_PDBS / "1BJ1.cif.gz")
         ann_imgt = annotate_antibody_chain(st_1bj1, "H", scheme="imgt")
         assert ann_imgt is not None
-        h2_res = [rk for rk in ann_imgt.ordered_residues if ann_imgt.residue_to_loop.get(rk) == "H2"]
+        h2_res = [
+            rk for rk in ann_imgt.ordered_residues if ann_imgt.residue_to_loop.get(rk) == "H2"
+        ]
         # Canonical IMGT H2 on 1BJ1 H is 8 residues: Ile51..Pro58 (Thr59 is IMGT 66 FR3!)
         assert [rk.res_id for rk in h2_res] == [51, 52, 53, 54, 55, 56, 57, 58]
         # Real IMGT anchor numbers (Cys22->23, Trp36->41, Cys96->104, Trp113->118)
@@ -636,9 +697,17 @@ def test_antibody_scheme_numbers_boundaries_prenumbered_scfv_and_validation(tmp_
         assert (by_id[22], by_id[36], by_id[96], by_id[113]) == ("23", "41", "104", "118")
         # Constant-domain CH1 residues (e.g. Ser125) must NOT receive V-domain scheme numbers (no duplicates!)
         assert 125 not in by_id
-        assert len(set(ann_imgt.residue_to_scheme_num.values())) == len(ann_imgt.residue_to_scheme_num)
+        assert len(set(ann_imgt.residue_to_scheme_num.values())) == len(
+            ann_imgt.residue_to_scheme_num
+        )
         # 16-aa IMGT H3 on 1BJ1 (97..112) must follow symmetric IMGT insertion rule: 111, 111A, 112B, 112A, 112
-        assert [by_id[r] for r in (103, 104, 105, 106, 107)] == ["111", "111A", "112B", "112A", "112"]
+        assert [by_id[r] for r in (103, 104, 105, 106, 107)] == [
+            "111",
+            "111A",
+            "112B",
+            "112A",
+            "112",
+        ]
 
         ann_kabat = annotate_antibody_chain(st_1bj1, "H", scheme="kabat")
         assert ann_kabat is not None
@@ -654,43 +723,78 @@ def test_antibody_scheme_numbers_boundaries_prenumbered_scfv_and_validation(tmp_
 
     if (REF_PDBS / "1N8Z.cif.gz").exists():
         # --pre-numbered must still retain BOTH Heavy chain B and Light chain A
-        res_pn = antibody(REF_PDBS / "1N8Z.cif.gz", pre_numbered=True, params=ContactParams(include_waters=False))
+        res_pn = antibody(
+            REF_PDBS / "1N8Z.cif.gz", pre_numbered=True, params=ContactParams(include_waters=False)
+        )
         assert res_pn.cdr_annotations is not None
-        assert {(a.chain_id, a.chain_type) for a in res_pn.cdr_annotations} == {("B", "H"), ("A", "L")}
+        assert {(a.chain_id, a.chain_type) for a in res_pn.cdr_annotations} == {
+            ("B", "H"),
+            ("A", "L"),
+        }
 
     # Disordered-linker scFv with mutated FR4 (LGQG like 1X9Q) AND internal WGQG inside H3
     vh = "EVQLVESGGGLVQPGGSLRLSCAASGYTFTNYGMNWVRQAPGKGLEWVGWINTYTGEPTYAADFKRRFTFSLDTSKSTAYLQMNSLRAEDTAVYYCAKYPHYYWGQGHWYFDVLGQGTLVTV"
     vl = "DIQMTQSPSSLSASVGDRVTITCSASQDISNYLNWYQQKPGKAPKVLIYFTSSLHSGVPSRFSGSGSGTDFTLTISSLQPEDFATYYCQQYSTVPWTFGQGTKVEIK"
     scfv_seq = vh + vl  # Zero linker residues modeled!
     aa1_to_3 = {
-        "A": "ALA", "R": "ARG", "N": "ASN", "D": "ASP", "C": "CYS",
-        "Q": "GLN", "E": "GLU", "G": "GLY", "H": "HIS", "I": "ILE",
-        "L": "LEU", "K": "LYS", "M": "MET", "F": "PHE", "P": "PRO",
-        "S": "SER", "T": "THR", "W": "TRP", "Y": "TYR", "V": "VAL",
+        "A": "ALA",
+        "R": "ARG",
+        "N": "ASN",
+        "D": "ASP",
+        "C": "CYS",
+        "Q": "GLN",
+        "E": "GLU",
+        "G": "GLY",
+        "H": "HIS",
+        "I": "ILE",
+        "L": "LEU",
+        "K": "LYS",
+        "M": "MET",
+        "F": "PHE",
+        "P": "PRO",
+        "S": "SER",
+        "T": "THR",
+        "W": "TRP",
+        "Y": "TYR",
+        "V": "VAL",
     }
     lines = []
     aid = 1
     for i, ch in enumerate(scfv_seq, start=1):
         rn = aa1_to_3[ch]
         x = i * 3.8
-        lines.append(f"ATOM  {aid:5d}  N   {rn} A{i:4d}    {x:8.3f}   0.000   0.000  1.00 20.00           N")
+        lines.append(
+            f"ATOM  {aid:5d}  N   {rn} A{i:4d}    {x:8.3f}   0.000   0.000  1.00 20.00           N"
+        )
         aid += 1
-        lines.append(f"ATOM  {aid:5d}  CA  {rn} A{i:4d}    {x+1.4:8.3f}   0.000   0.000  1.00 20.00           C")
+        lines.append(
+            f"ATOM  {aid:5d}  CA  {rn} A{i:4d}    {x + 1.4:8.3f}   0.000   0.000  1.00 20.00           C"
+        )
         aid += 1
-        lines.append(f"ATOM  {aid:5d}  C   {rn} A{i:4d}    {x+2.0:8.3f}   1.400   0.000  1.00 20.00           C")
+        lines.append(
+            f"ATOM  {aid:5d}  C   {rn} A{i:4d}    {x + 2.0:8.3f}   1.400   0.000  1.00 20.00           C"
+        )
         aid += 1
     pdb_scfv = _write_synthetic_pdb(tmp_path, "scfv.pdb", lines)
     st_scfv = load_structure(pdb_scfv)
     ann_scfv = annotate_antibody_chain(st_scfv, "A", scheme="kabat")
     assert ann_scfv is not None
     assert ann_scfv.chain_type == "scFv"
-    assert {"H1", "H2", "H3", "L1", "L2", "L3", "FR"}.issubset(set(ann_scfv.residue_to_loop.values()))
+    assert {"H1", "H2", "H3", "L1", "L2", "L3", "FR"}.issubset(
+        set(ann_scfv.residue_to_loop.values())
+    )
     # Internal WGQG inside H3 must NOT truncate H3 (H3 must extend through HWYFDV before LGQG)
-    h3_seq = "".join(st_scfv.residue_one_letter(rk) for rk in ann_scfv.ordered_residues if ann_scfv.residue_to_loop[rk] == "H3")
+    h3_seq = "".join(
+        st_scfv.residue_one_letter(rk)
+        for rk in ann_scfv.ordered_residues
+        if ann_scfv.residue_to_loop[rk] == "H3"
+    )
     assert "HWYFDV" in h3_seq
 
 
-def test_portrait_brackets_narrow_legend_ps_sanitization_empty_interface_and_state(tmp_path: Path) -> None:
+def test_portrait_brackets_narrow_legend_ps_sanitization_empty_interface_and_state(
+    tmp_path: Path,
+) -> None:
     from rdkit.Chem import rdDepictor
 
     prev_cg = rdDepictor.GetPreferCoordGen()
@@ -728,7 +832,9 @@ def test_portrait_brackets_narrow_legend_ps_sanitization_empty_interface_and_sta
     )
     st_far = load_structure(pdb_far)
     assert [r.res_id for r in parse_domain_spec(st_far, "-5:A")] == [-5]
-    res_far = dimplot(pdb_far, "A", "B", tmp_path / "far.ps", params=ContactParams(include_waters=False))
+    res_far = dimplot(
+        pdb_far, "A", "B", tmp_path / "far.ps", params=ContactParams(include_waters=False)
+    )
     assert res_far.scene.metrics.n_rows == 0
     assert len(res_far.scene.dividers) == 0
     assert any("No interface contacts" in w for w in res_far.scene.warnings)
@@ -746,25 +852,45 @@ def test_portrait_brackets_narrow_legend_ps_sanitization_empty_interface_and_sta
 
 def test_camelid_vhh_disordered_fr4_wyrq_detection(tmp_path: Path) -> None:
     # Real camelid VHH sequence (7C8W-like) with WYRQ FR2 + disordered WG at FR4 start (QGTQVTVSAG)
-    vhh_seq = (
-        "QVQLVESGGGLVQAGGSLRLSCAASGFPVEVWRMEWYRQAPGKEREGVAAIESYGHGTRYADSVKGRFTISRDNAKNTVYLQMNSLKPEDTAVYYCNVKDDGQLAYHYDYQGTQVTVSAG"
-    )
+    vhh_seq = "QVQLVESGGGLVQAGGSLRLSCAASGFPVEVWRMEWYRQAPGKEREGVAAIESYGHGTRYADSVKGRFTISRDNAKNTVYLQMNSLKPEDTAVYYCNVKDDGQLAYHYDYQGTQVTVSAG"
     aa1_to_3 = {
-        "A": "ALA", "R": "ARG", "N": "ASN", "D": "ASP", "C": "CYS",
-        "Q": "GLN", "E": "GLU", "G": "GLY", "H": "HIS", "I": "ILE",
-        "L": "LEU", "K": "LYS", "M": "MET", "F": "PHE", "P": "PRO",
-        "S": "SER", "T": "THR", "W": "TRP", "Y": "TYR", "V": "VAL",
+        "A": "ALA",
+        "R": "ARG",
+        "N": "ASN",
+        "D": "ASP",
+        "C": "CYS",
+        "Q": "GLN",
+        "E": "GLU",
+        "G": "GLY",
+        "H": "HIS",
+        "I": "ILE",
+        "L": "LEU",
+        "K": "LYS",
+        "M": "MET",
+        "F": "PHE",
+        "P": "PRO",
+        "S": "SER",
+        "T": "THR",
+        "W": "TRP",
+        "Y": "TYR",
+        "V": "VAL",
     }
     lines = []
     aid = 1
     for i, ch in enumerate(vhh_seq, start=1):
         rn = aa1_to_3[ch]
         x = i * 3.8
-        lines.append(f"ATOM  {aid:5d}  N   {rn} A{i:4d}    {x:8.3f}   0.000   0.000  1.00 20.00           N")
+        lines.append(
+            f"ATOM  {aid:5d}  N   {rn} A{i:4d}    {x:8.3f}   0.000   0.000  1.00 20.00           N"
+        )
         aid += 1
-        lines.append(f"ATOM  {aid:5d}  CA  {rn} A{i:4d}    {x+1.4:8.3f}   0.000   0.000  1.00 20.00           C")
+        lines.append(
+            f"ATOM  {aid:5d}  CA  {rn} A{i:4d}    {x + 1.4:8.3f}   0.000   0.000  1.00 20.00           C"
+        )
         aid += 1
-        lines.append(f"ATOM  {aid:5d}  C   {rn} A{i:4d}    {x+2.0:8.3f}   1.400   0.000  1.00 20.00           C")
+        lines.append(
+            f"ATOM  {aid:5d}  C   {rn} A{i:4d}    {x + 2.0:8.3f}   1.400   0.000  1.00 20.00           C"
+        )
         aid += 1
     pdb = _write_synthetic_pdb(tmp_path, "vhh_disordered_fr4.pdb", lines)
     st = load_structure(pdb)
@@ -789,7 +915,11 @@ def test_pass2_structure_parsing_and_chemistry_regressions(tmp_path: Path) -> No
         r_pdb = ligplot(REF_PDBS / "1A95.pdb.gz", ligand="PCP", chain="B", res_id=301)
         assert sum(1 for b in r_cif.scene.bonds if b.role == "ligand" and b.order == 2) == 3
         assert sum(1 for b in r_pdb.scene.bonds if b.role == "ligand" and b.order == 2) == 3
-        assert (r_cif.scene.metrics.n_hbonds, r_cif.scene.metrics.n_salt_bridges, r_cif.scene.metrics.n_metal_bonds) == (
+        assert (
+            r_cif.scene.metrics.n_hbonds,
+            r_cif.scene.metrics.n_salt_bridges,
+            r_cif.scene.metrics.n_metal_bonds,
+        ) == (
             r_pdb.scene.metrics.n_hbonds,
             r_pdb.scene.metrics.n_salt_bridges,
             r_pdb.scene.metrics.n_metal_bonds,
@@ -929,7 +1059,9 @@ def test_pass2_structure_parsing_and_chemistry_regressions(tmp_path: Path) -> No
     w2 = Chem.SDWriter(str(sdf_eth2))
     w2.write(Chem.RemoveHs(mol_eth))
     w2.close()
-    res_ald = ligplot(rec_asp, ligand_file=sdf_eth2, smiles="CC=O", params=ContactParams(include_waters=False))
+    res_ald = ligplot(
+        rec_asp, ligand_file=sdf_eth2, smiles="CC=O", params=ContactParams(include_waters=False)
+    )
     assert len(res_ald.contacts.hbonds) == 0  # Carbonyl O from --smiles must NOT donate to Asp OD1!
 
 
@@ -987,10 +1119,10 @@ def test_pass2_contacts_metals_modified_residues_and_rendering(tmp_path: Path) -
         tmp_path,
         "rec_az.pdb",
         [
-            f"ATOM      1  CG  ASP A   1    {np_az.x+3.8:8.3f}{np_az.y+1.2:8.3f}{np_az.z:8.3f}  1.00 20.00           C",
-            f"ATOM      2  OD1 ASP A   1    {np_az.x+3.4:8.3f}{np_az.y:8.3f}{np_az.z:8.3f}  1.00 20.00           O",
-            f"ATOM      3  CE  LYS A   2    {np_az.x-3.8:8.3f}{np_az.y+1.2:8.3f}{np_az.z:8.3f}  1.00 20.00           C",
-            f"ATOM      4  NZ  LYS A   2    {np_az.x-3.4:8.3f}{np_az.y:8.3f}{np_az.z:8.3f}  1.00 20.00           N",
+            f"ATOM      1  CG  ASP A   1    {np_az.x + 3.8:8.3f}{np_az.y + 1.2:8.3f}{np_az.z:8.3f}  1.00 20.00           C",
+            f"ATOM      2  OD1 ASP A   1    {np_az.x + 3.4:8.3f}{np_az.y:8.3f}{np_az.z:8.3f}  1.00 20.00           O",
+            f"ATOM      3  CE  LYS A   2    {np_az.x - 3.8:8.3f}{np_az.y + 1.2:8.3f}{np_az.z:8.3f}  1.00 20.00           C",
+            f"ATOM      4  NZ  LYS A   2    {np_az.x - 3.4:8.3f}{np_az.y:8.3f}{np_az.z:8.3f}  1.00 20.00           N",
         ],
     )
     res_az = ligplot(rec_az, ligand_file=sdf_az, params=ContactParams(include_waters=False))
@@ -1030,13 +1162,17 @@ def test_pass2_contacts_metals_modified_residues_and_rendering(tmp_path: Path) -
         assert any(h.atom_name_a in ("OQ1", "OQ2", "NZ") for h in res_kcx.contacts.hbonds)
         assert len(res_kcx.contacts.salt_bridges) >= 1
         res_4lw = dimplot(REF_PDBS / "4EPE.cif.gz", "A", "C", max_per_row=10)
-        res_4pw = dimplot(REF_PDBS / "4EPE.cif.gz", "A", "C", max_per_row=10, orientation="portrait")
+        res_4pw = dimplot(
+            REF_PDBS / "4EPE.cif.gz", "A", "C", max_per_row=10, orientation="portrait"
+        )
         assert res_4lw.scene.metrics.label_overlaps == 0
         assert res_4pw.scene.metrics.label_overlaps == 0
 
     if (REF_PDBS / "1N8Z.cif.gz").exists():
         res_1n = antibody(REF_PDBS / "1N8Z.cif.gz")
-        assert not any(s.atom_name_a == "CZ" or s.atom_name_b == "CZ" for s in res_1n.contacts.salt_bridges)
+        assert not any(
+            s.atom_name_a == "CZ" or s.atom_name_b == "CZ" for s in res_1n.contacts.salt_bridges
+        )
         assert res_1n.scene.metrics.label_overlaps == 0
 
     if (REF_PDBS / "4HHB.cif.gz").exists():

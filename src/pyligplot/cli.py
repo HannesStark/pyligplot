@@ -14,29 +14,66 @@ from pyligplot.structure import discover_ligands, load_structure
 
 
 def _add_common_flags(p: argparse.ArgumentParser) -> None:
-    p.add_argument("-o", "--out", action="append", required=True, help="Output file path (.ps, .eps, .svg, .pdf, .png; repeatable)")
+    p.add_argument(
+        "-o",
+        "--out",
+        action="append",
+        required=True,
+        help="Output file path (.ps, .eps, .svg, .pdf, .png; repeatable)",
+    )
     p.add_argument("--contacts-tsv", help="Optional path to write machine-readable contacts TSV")
-    p.add_argument("--theme", choices=("modern", "classic"), default="modern", help="Color and typography theme (default: modern)")
+    p.add_argument(
+        "--theme",
+        choices=("modern", "classic"),
+        default="modern",
+        help="Color and typography theme (default: modern)",
+    )
     p.add_argument("--title", help="Custom diagram title")
     p.add_argument("--model", type=int, default=1, help="1-based model index (default: 1)")
     p.add_argument("--assembly", dest="assembly_id", help="Biological assembly ID (mmCIF or PDB)")
-    p.add_argument("--altloc", help="Preferred alternate conformer ID (default: highest occupancy per residue)")
-    p.add_argument("--sasa", action="store_true", help="Draw NACCESS-style Shrake-Rupley SASA shading halos")
+    p.add_argument(
+        "--altloc", help="Preferred alternate conformer ID (default: highest occupancy per residue)"
+    )
+    p.add_argument(
+        "--sasa", action="store_true", help="Draw NACCESS-style Shrake-Rupley SASA shading halos"
+    )
     p.add_argument("--no-atom-names", action="store_true", help="Hide atom name labels")
     p.add_argument("--no-legend", action="store_true", help="Hide symbol key/legend")
     p.add_argument("--dpi", type=int, default=250, help="PNG resolution in DPI (default: 250)")
-    p.add_argument("--hb-max", type=float, default=3.35, help="Max H-bond D-A distance in A (default: 3.35)")
-    p.add_argument("--ha-max", type=float, default=2.70, help="Max H-bond H-A distance in A (default: 2.70)")
-    p.add_argument("--nb-max", type=float, default=3.90, help="Max non-bonded/hydrophobic distance in A (default: 3.90)")
-    p.add_argument("--nonbonded", choices=("hbplus", "apolar"), default="hbplus", help="Non-bonded contact definition (default: hbplus)")
+    p.add_argument(
+        "--hb-max", type=float, default=3.35, help="Max H-bond D-A distance in A (default: 3.35)"
+    )
+    p.add_argument(
+        "--ha-max", type=float, default=2.70, help="Max H-bond H-A distance in A (default: 2.70)"
+    )
+    p.add_argument(
+        "--nb-max",
+        type=float,
+        default=3.90,
+        help="Max non-bonded/hydrophobic distance in A (default: 3.90)",
+    )
+    p.add_argument(
+        "--nonbonded",
+        choices=("hbplus", "apolar"),
+        default="hbplus",
+        help="Non-bonded contact definition (default: hbplus)",
+    )
     p.add_argument("--no-waters", action="store_true", help="Exclude water molecules")
     p.add_argument(
         "--no-filter-waters",
         action="store_true",
         help="Keep all ligand-contacting waters (LIGPLOT only; DIMPLOT/Antibody keep bridging waters only)",
     )
-    p.add_argument("--include-salts", action="store_true", help="Include bystander crystallization buffers/salts in pocket")
-    p.add_argument("--no-hydride", action="store_true", help="Disable Hydride H-placement and use heavy-atom H-bond rules only")
+    p.add_argument(
+        "--include-salts",
+        action="store_true",
+        help="Include bystander crystallization buffers/salts in pocket",
+    )
+    p.add_argument(
+        "--no-hydride",
+        action="store_true",
+        help="Disable Hydride H-placement and use heavy-atom H-bond rules only",
+    )
     p.add_argument("--json", action="store_true", help="Print JSON summary metrics to stdout")
 
 
@@ -67,40 +104,100 @@ def build_parser() -> argparse.ArgumentParser:
     p_lig.add_argument("-l", "--ligand", help="Ligand 3-letter residue name (default: auto-detect)")
     p_lig.add_argument("--chain", help="Ligand chain ID")
     p_lig.add_argument("--res-id", type=int, help="Ligand residue sequence number")
-    p_lig.add_argument("--ligand-residues", nargs="+", metavar="CHAIN:RESID", help="Explicit multi-residue ligand list (e.g. E:317 E:318)")
-    p_lig.add_argument("--ligand-file", help="Separate docked ligand file (.sdf, .mol, .mol2, .pdb)")
-    p_lig.add_argument("--smiles", help="Optional ligand SMILES for exact bond orders and aromaticity")
-    p_lig.add_argument("--no-truncate-cofactors", action="store_true", help="Draw large adjacent cofactors in full")
+    p_lig.add_argument(
+        "--ligand-residues",
+        nargs="+",
+        metavar="CHAIN:RESID",
+        help="Explicit multi-residue ligand list (e.g. E:317 E:318)",
+    )
+    p_lig.add_argument(
+        "--ligand-file", help="Separate docked ligand file (.sdf, .mol, .mol2, .pdb)"
+    )
+    p_lig.add_argument(
+        "--smiles", help="Optional ligand SMILES for exact bond orders and aromaticity"
+    )
+    p_lig.add_argument(
+        "--no-truncate-cofactors", action="store_true", help="Draw large adjacent cofactors in full"
+    )
     _add_common_flags(p_lig)
 
     # dimplot
-    p_dim = sub.add_parser("dimplot", help="2D protein-protein, domain-domain, or protein-nucleic acid diagram")
+    p_dim = sub.add_parser(
+        "dimplot", help="2D protein-protein, domain-domain, or protein-nucleic acid diagram"
+    )
     p_dim.add_argument("structure", help="Input structure (.pdb, .cif, .bcif)")
-    p_dim.add_argument("--domain1", "-1", required=True, help="Top domain spec (e.g. 'A', 'A,B', or '1-136:A,338-371:A')")
+    p_dim.add_argument(
+        "--domain1",
+        "-1",
+        required=True,
+        help="Top domain spec (e.g. 'A', 'A,B', or '1-136:A,338-371:A')",
+    )
     p_dim.add_argument("--domain2", "-2", required=True, help="Bottom domain spec")
-    p_dim.add_argument("--sequence-order", action="store_true", help="Retain monotonic sequence order on Domain 2")
-    p_dim.add_argument("--max-per-row", type=int, default=10, help="Max residues per row before multi-row split (default: 10)")
-    p_dim.add_argument("--orientation", choices=("landscape", "portrait"), default="landscape", help="Interface orientation")
+    p_dim.add_argument(
+        "--sequence-order", action="store_true", help="Retain monotonic sequence order on Domain 2"
+    )
+    p_dim.add_argument(
+        "--max-per-row",
+        type=int,
+        default=10,
+        help="Max residues per row before multi-row split (default: 10)",
+    )
+    p_dim.add_argument(
+        "--orientation",
+        choices=("landscape", "portrait"),
+        default="landscape",
+        help="Interface orientation",
+    )
     _add_common_flags(p_dim)
 
     # antibody
-    p_ab = sub.add_parser("antibody", help="2D Antibody-Antigen diagram with CDR loop coloring (Kabat/Chothia/IMGT/North)")
+    p_ab = sub.add_parser(
+        "antibody",
+        help="2D Antibody-Antigen diagram with CDR loop coloring (Kabat/Chothia/IMGT/North)",
+    )
     p_ab.add_argument("structure", help="Input structure (.pdb, .cif, .bcif)")
     p_ab.add_argument("--heavy", "-H", help="Antibody heavy chain ID (default: auto-detect)")
     p_ab.add_argument("--light", "-L", help="Antibody light chain ID (default: auto-detect)")
-    p_ab.add_argument("--antigen", "-A", help="Antigen chain ID(s), comma-separated (default: auto-detect all contacting)")
-    p_ab.add_argument("--scheme", choices=("kabat", "chothia", "imgt", "north"), default="kabat", help="CDR numbering scheme")
-    p_ab.add_argument("--pre-numbered", action="store_true", help="Use PDB residue numbers directly as scheme numbers")
-    p_ab.add_argument("--max-per-row", type=int, default=10, help="Max residues per row before multi-row split (default: 10)")
-    p_ab.add_argument("--orientation", choices=("landscape", "portrait"), default="landscape", help="Interface orientation")
+    p_ab.add_argument(
+        "--antigen",
+        "-A",
+        help="Antigen chain ID(s), comma-separated (default: auto-detect all contacting)",
+    )
+    p_ab.add_argument(
+        "--scheme",
+        choices=("kabat", "chothia", "imgt", "north"),
+        default="kabat",
+        help="CDR numbering scheme",
+    )
+    p_ab.add_argument(
+        "--pre-numbered",
+        action="store_true",
+        help="Use PDB residue numbers directly as scheme numbers",
+    )
+    p_ab.add_argument(
+        "--max-per-row",
+        type=int,
+        default=10,
+        help="Max residues per row before multi-row split (default: 10)",
+    )
+    p_ab.add_argument(
+        "--orientation",
+        choices=("landscape", "portrait"),
+        default="landscape",
+        help="Interface orientation",
+    )
     _add_common_flags(p_ab)
 
     # list
     p_list = sub.add_parser("list", help="Inspect chains and discovered ligands in a structure")
     p_list.add_argument("structure", help="Input structure (.pdb, .cif, .bcif)")
     p_list.add_argument("--model", type=int, default=1, help="1-based model index (default: 1)")
-    p_list.add_argument("--assembly", dest="assembly_id", help="Biological assembly ID (mmCIF or PDB)")
-    p_list.add_argument("--include-buffers", action="store_true", help="Include buffer ions and solvents")
+    p_list.add_argument(
+        "--assembly", dest="assembly_id", help="Biological assembly ID (mmCIF or PDB)"
+    )
+    p_list.add_argument(
+        "--include-buffers", action="store_true", help="Include buffer ions and solvents"
+    )
     p_list.add_argument("--json", action="store_true", help="Output JSON")
 
     return parser
@@ -111,7 +208,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "list":
-        st = load_structure(args.structure, model=args.model, assembly_id=args.assembly_id, compute_sasa=False)
+        st = load_structure(
+            args.structure, model=args.model, assembly_id=args.assembly_id, compute_sasa=False
+        )
         cands = discover_ligands(st, include_buffers=args.include_buffers, include_metals=True)
         payload = {
             "structure": st.name,
@@ -131,7 +230,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.json:
             print(json.dumps(payload, indent=2))
         else:
-            print(f"{st.name}: protein={payload['protein_chains']} nucleic={payload['nucleic_chains']}")
+            print(
+                f"{st.name}: protein={payload['protein_chains']} nucleic={payload['nucleic_chains']}"
+            )
             for c in cands:
                 cov = " [covalent]" if c.covalent_to_polymer else ""
                 print(f"  {c.display_name:28s}  {c.category:16s}  heavy={c.n_heavy_atoms}{cov}")

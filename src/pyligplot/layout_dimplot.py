@@ -142,7 +142,9 @@ def _barycenter_order(
     return top, bot
 
 
-def _open_atom_label(pos: np.ndarray, bond_angles: list[float], radius: float = 0.23) -> tuple[float, float]:
+def _open_atom_label(
+    pos: np.ndarray, bond_angles: list[float], radius: float = 0.23
+) -> tuple[float, float]:
     """Place an atom name in the widest open angular sector around the atom sphere."""
     if not bond_angles:
         return float(pos[0] + radius + 0.28), float(pos[1] + radius + 0.20)
@@ -154,7 +156,9 @@ def _open_atom_label(pos: np.ndarray, bond_angles: list[float], radius: float = 
         if gap > best_gap:
             best_gap = gap
             best_ang = cand
-    return float(pos[0] + math.cos(best_ang) * (radius + 0.30)), float(pos[1] + math.sin(best_ang) * (radius + 0.26))
+    return float(pos[0] + math.cos(best_ang) * (radius + 0.30)), float(
+        pos[1] + math.sin(best_ang) * (radius + 0.26)
+    )
 
 
 def _minimize_row_crossings(
@@ -240,7 +244,12 @@ def _choose_row_splits(
     if n_bot == 0 and n_top == 0:
         return []
     if max(n_bot, n_top) <= max_per_row:
-        return [(_minimize_row_crossings(top_ordered, bot_ordered, explicit_edges, all_pair_weights), list(bot_ordered))]
+        return [
+            (
+                _minimize_row_crossings(top_ordered, bot_ordered, explicit_edges, all_pair_weights),
+                list(bot_ordered),
+            )
+        ]
 
     n_rows = max(2, math.ceil(max(n_bot, n_top) / max_per_row))
 
@@ -261,7 +270,12 @@ def _choose_row_splits(
             ]
             if not b_slice and r == 0:
                 b_slice = list(bot_ordered)
-            chunks.append((_minimize_row_crossings(t_slice, b_slice, explicit_edges, all_pair_weights), b_slice))
+            chunks.append(
+                (
+                    _minimize_row_crossings(t_slice, b_slice, explicit_edges, all_pair_weights),
+                    b_slice,
+                )
+            )
         return chunks
 
     # Choose cut indices on bot_ordered that avoid breaking CDR loops or explicit H-bond groups
@@ -368,12 +382,8 @@ def _rotate_scene_portrait(scene: Scene2D) -> None:
     def _rot(x: float, y: float) -> tuple[float, float]:
         return (-y, x)
 
-    scene.sasa_halos = [
-        SASAHalo2D(*_rot(h.x, h.y), h.radius, h.rsa) for h in scene.sasa_halos
-    ]
-    scene.dividers = [
-        DividerLine2D(*_rot(d.x1, d.y1), *_rot(d.x2, d.y2)) for d in scene.dividers
-    ]
+    scene.sasa_halos = [SASAHalo2D(*_rot(h.x, h.y), h.radius, h.rsa) for h in scene.sasa_halos]
+    scene.dividers = [DividerLine2D(*_rot(d.x1, d.y1), *_rot(d.x2, d.y2)) for d in scene.dividers]
     scene.bonds = [
         Bond2D(
             *_rot(b.x1, b.y1),
@@ -489,7 +499,9 @@ def _rotate_scene_portrait(scene: Scene2D) -> None:
             elif lb.align == "right":
                 port_boxes.append((lb.x - bw_i, lb.y - bh_i * 0.5, lb.x, lb.y + bh_i * 0.5))
             else:
-                port_boxes.append((lb.x - bw_i * 0.5, lb.y - bh_i * 0.5, lb.x + bw_i * 0.5, lb.y + bh_i * 0.5))
+                port_boxes.append(
+                    (lb.x - bw_i * 0.5, lb.y - bh_i * 0.5, lb.x + bw_i * 0.5, lb.y + bh_i * 0.5)
+                )
         port_arc_mids = [
             (
                 a.cx + a.radius * math.cos(math.radians(a.angle_deg)),
@@ -553,7 +565,9 @@ def _rotate_scene_portrait(scene: Scene2D) -> None:
             elif al == "right":
                 port_boxes.append((cx - w_est, cy - bh * 0.5, cx, cy + bh * 0.5))
             else:
-                port_boxes.append((cx - w_est * 0.5, cy - bh * 0.5, cx + w_est * 0.5, cy + bh * 0.5))
+                port_boxes.append(
+                    (cx - w_est * 0.5, cy - bh * 0.5, cx + w_est * 0.5, cy + bh * 0.5)
+                )
             rotated_labels.append(
                 TextLabel2D(
                     cx,
@@ -576,7 +590,11 @@ def _rotate_scene_portrait(scene: Scene2D) -> None:
         y_lo, y_hi = min(ry1, ry2), max(ry1, ry2)
         # Ensure vertical bracket clears all right-extending Antibody labels in its Y band
         band_max = max(
-            (xr for ly, xr in right_label_max_x if y_lo - 0.8 <= ly <= y_hi + 0.8 and rx - 5.0 <= xr <= rx + 4.5),
+            (
+                xr
+                for ly, xr in right_label_max_x
+                if y_lo - 0.8 <= ly <= y_hi + 0.8 and rx - 5.0 <= xr <= rx + 4.5
+            ),
             default=rx,
         )
         bx = max(rx, band_max + 0.45)
@@ -638,7 +656,9 @@ def build_dimplot_scene(
         explicit_top.add(rec.residue_a)
         explicit_bot.add(rec.residue_b)
         explicit_edges.append((rec.residue_a, rec.residue_b))
-        pair_weights[(rec.residue_a, rec.residue_b)] = pair_weights.get((rec.residue_a, rec.residue_b), 0.0) + 10.0
+        pair_weights[(rec.residue_a, rec.residue_b)] = (
+            pair_weights.get((rec.residue_a, rec.residue_b), 0.0) + 10.0
+        )
         top_contact_atoms.setdefault(rec.residue_a, []).append(rec.atom_a)
         bot_contact_atoms.setdefault(rec.residue_b, []).append(rec.atom_b)
 
@@ -659,7 +679,9 @@ def build_dimplot_scene(
         for tl in w_top_links.get(w_rk, []):
             for bl in w_bot_links.get(w_rk, []):
                 explicit_edges.append((tl.residue_a, bl.residue_b))
-                pair_weights[(tl.residue_a, bl.residue_b)] = pair_weights.get((tl.residue_a, bl.residue_b), 0.0) + 6.0
+                pair_weights[(tl.residue_a, bl.residue_b)] = (
+                    pair_weights.get((tl.residue_a, bl.residue_b), 0.0) + 6.0
+                )
 
     # Hydrophobic contacts across the interface
     hydro_top: set[ResidueKey] = set()
@@ -671,7 +693,9 @@ def build_dimplot_scene(
         hydro_bot.add(hrec.residue_b)
         top_atom_hydro.add(hrec.atom_a)
         bot_atom_hydro.add(hrec.atom_b)
-        pair_weights[(hrec.residue_a, hrec.residue_b)] = pair_weights.get((hrec.residue_a, hrec.residue_b), 0.0) + 1.0
+        pair_weights[(hrec.residue_a, hrec.residue_b)] = (
+            pair_weights.get((hrec.residue_a, hrec.residue_b), 0.0) + 1.0
+        )
 
     all_top = sorted(explicit_top | hydro_top, key=lambda r: d1_order.get(r, 10**9))
     all_bot = sorted(explicit_bot | hydro_bot, key=lambda r: d2_order.get(r, 10**9))
@@ -753,10 +777,14 @@ def build_dimplot_scene(
                     anchor_struct_atoms=set(top_contact_atoms.get(rk, [])),
                     preserve_3d_orientation=False,
                 )
-                mn_x, mx_x, h = _orient_interface_residue(draw, top_contact_atoms.get(rk, []), side="top")
+                mn_x, mx_x, h = _orient_interface_residue(
+                    draw, top_contact_atoms.get(rk, []), side="top"
+                )
                 w = max(2.6, (mx_x - mn_x) + 1.45, lbl_len * 0.26 + 0.9)
                 max_th = max(max_th, h + 2.0)
-                t_slots.append(_InterfaceSlot(rk, True, None, draw, top_contact_atoms.get(rk, []), width=w))
+                t_slots.append(
+                    _InterfaceSlot(rk, True, None, draw, top_contact_atoms.get(rk, []), width=w)
+                )
             else:
                 w = max(2.35, lbl_len * 0.26 + 0.9)
                 t_slots.append(_InterfaceSlot(rk, False, None, None, None, width=w))
@@ -774,10 +802,14 @@ def build_dimplot_scene(
                     anchor_struct_atoms=set(bot_contact_atoms.get(rk, [])),
                     preserve_3d_orientation=False,
                 )
-                mn_x, mx_x, h = _orient_interface_residue(draw, bot_contact_atoms.get(rk, []), side="bottom")
+                mn_x, mx_x, h = _orient_interface_residue(
+                    draw, bot_contact_atoms.get(rk, []), side="bottom"
+                )
                 w = max(2.6, (mx_x - mn_x) + 1.45, lbl_len * 0.26 + 0.9)
                 max_bh = max(max_bh, h + 2.2)
-                b_slots.append(_InterfaceSlot(rk, True, loop, draw, bot_contact_atoms.get(rk, []), width=w))
+                b_slots.append(
+                    _InterfaceSlot(rk, True, loop, draw, bot_contact_atoms.get(rk, []), width=w)
+                )
             else:
                 w = max(2.35, lbl_len * 0.26 + 0.9)
                 b_slots.append(_InterfaceSlot(rk, False, loop, None, None, width=w))
@@ -812,7 +844,9 @@ def build_dimplot_scene(
                 sw = s.width + extra
                 s.x_center = x + 0.5 * sw
                 x += sw
-            return slots[0].x_center - slots[0].width * 0.5, slots[-1].x_center + slots[-1].width * 0.5
+            return slots[0].x_center - slots[0].width * 0.5, slots[-1].x_center + slots[
+                -1
+            ].width * 0.5
 
         w_top = sum(s.width for s in t_slots)
         w_bot = sum(s.width for s in b_slots)
@@ -828,7 +862,10 @@ def build_dimplot_scene(
         for s in t_slots:
             lbl = s.residue.label() + ("*" if top_occ_count.get(s.residue, 1) > 1 else "")
             if s.is_explicit and s.drawing is not None:
-                mid_x = 0.5 * (float(np.min(s.drawing.local_coords[:, 0])) + float(np.max(s.drawing.local_coords[:, 0])))
+                mid_x = 0.5 * (
+                    float(np.min(s.drawing.local_coords[:, 0]))
+                    + float(np.max(s.drawing.local_coords[:, 0]))
+                )
                 s.drawing.world_offset = np.array([s.x_center - mid_x, div_y + 1.15], dtype=float)
                 wc = s.drawing.world_coords()
                 for li, s_idx in enumerate(s.drawing.atom_indices):
@@ -857,9 +894,13 @@ def build_dimplot_scene(
                     if show_sasa and structure.sasa_rsa is not None:
                         rsa = float(structure.sasa_rsa[s_idx])
                         if rsa > 0.05:
-                            scene.sasa_halos.append(SASAHalo2D(float(pos[0]), float(pos[1]), 0.34 + 0.28 * rsa, rsa))
+                            scene.sasa_halos.append(
+                                SASAHalo2D(float(pos[0]), float(pos[1]), 0.34 + 0.28 * rsa, rsa)
+                            )
                     spokes = (270.0,) if s_idx in top_atom_hydro else ()
-                    lpos = _open_atom_label(pos, b_dirs.get(li, []), 0.23) if show_atom_names else None
+                    lpos = (
+                        _open_atom_label(pos, b_dirs.get(li, []), 0.23) if show_atom_names else None
+                    )
                     scene.atoms.append(
                         Atom2D(
                             float(pos[0]),
@@ -919,7 +960,10 @@ def build_dimplot_scene(
         for s in b_slots:
             lbl = s.residue.label() + ("*" if bot_occ_count.get(s.residue, 1) > 1 else "")
             if s.is_explicit and s.drawing is not None:
-                mid_x = 0.5 * (float(np.min(s.drawing.local_coords[:, 0])) + float(np.max(s.drawing.local_coords[:, 0])))
+                mid_x = 0.5 * (
+                    float(np.min(s.drawing.local_coords[:, 0]))
+                    + float(np.max(s.drawing.local_coords[:, 0]))
+                )
                 s.drawing.world_offset = np.array([s.x_center - mid_x, div_y - 1.15], dtype=float)
                 wc = s.drawing.world_coords()
                 for li, s_idx in enumerate(s.drawing.atom_indices):
@@ -948,9 +992,15 @@ def build_dimplot_scene(
                     if show_sasa and structure.sasa_rsa is not None:
                         rsa = float(structure.sasa_rsa[s_idx])
                         if rsa > 0.05:
-                            scene.sasa_halos.append(SASAHalo2D(float(pos[0]), float(pos[1]), 0.34 + 0.28 * rsa, rsa))
+                            scene.sasa_halos.append(
+                                SASAHalo2D(float(pos[0]), float(pos[1]), 0.34 + 0.28 * rsa, rsa)
+                            )
                     spokes = (90.0,) if s_idx in bot_atom_hydro else ()
-                    lpos = _open_atom_label(pos, b_dirs_b.get(li, []), 0.23) if show_atom_names else None
+                    lpos = (
+                        _open_atom_label(pos, b_dirs_b.get(li, []), 0.23)
+                        if show_atom_names
+                        else None
+                    )
                     scene.atoms.append(
                         Atom2D(
                             float(pos[0]),
@@ -1066,7 +1116,9 @@ def build_dimplot_scene(
         for lb in scene.labels:
             bw_i = max(lb.box_w, len(lb.text) * lb.font_size * 0.034)
             bh_i = max(lb.box_h, lb.font_size * 0.064)
-            row_label_boxes.append((lb.x - bw_i * 0.5, lb.y - bh_i * 0.5, lb.x + bw_i * 0.5, lb.y + bh_i * 0.5))
+            row_label_boxes.append(
+                (lb.x - bw_i * 0.5, lb.y - bh_i * 0.5, lb.x + bw_i * 0.5, lb.y + bh_i * 0.5)
+            )
         row_arc_mids = [
             (
                 a.cx + a.radius * math.cos(math.radians(a.angle_deg)),
@@ -1132,11 +1184,22 @@ def build_dimplot_scene(
                         break
             chosen_lx, chosen_ly, chosen_al = best_cw
             if chosen_al == "left":
-                row_label_boxes.append((chosen_lx, chosen_ly - bh * 0.5, chosen_lx + bw, chosen_ly + bh * 0.5))
+                row_label_boxes.append(
+                    (chosen_lx, chosen_ly - bh * 0.5, chosen_lx + bw, chosen_ly + bh * 0.5)
+                )
             elif chosen_al == "right":
-                row_label_boxes.append((chosen_lx - bw, chosen_ly - bh * 0.5, chosen_lx, chosen_ly + bh * 0.5))
+                row_label_boxes.append(
+                    (chosen_lx - bw, chosen_ly - bh * 0.5, chosen_lx, chosen_ly + bh * 0.5)
+                )
             else:
-                row_label_boxes.append((chosen_lx - bw * 0.5, chosen_ly - bh * 0.5, chosen_lx + bw * 0.5, chosen_ly + bh * 0.5))
+                row_label_boxes.append(
+                    (
+                        chosen_lx - bw * 0.5,
+                        chosen_ly - bh * 0.5,
+                        chosen_lx + bw * 0.5,
+                        chosen_ly + bh * 0.5,
+                    )
+                )
             scene.labels.append(
                 TextLabel2D(
                     chosen_lx,
@@ -1152,7 +1215,9 @@ def build_dimplot_scene(
             )
 
     # Emit cross-interface explicit interaction lines STRICTLY within their own row (zero cross-row slashes!)
-    used_lps: list[tuple[float, float]] = [(lb.x, lb.y) for lb in scene.labels if lb.role == "water_res"]
+    used_lps: list[tuple[float, float]] = [
+        (lb.x, lb.y) for lb in scene.labels if lb.role == "water_res"
+    ]
     for rec in explicit_recs:
         target_row: int | None = None
         for r_idx in range(len(rows)):
@@ -1193,8 +1258,13 @@ def build_dimplot_scene(
                 best_lp = (float(0.5 * (p1[0] + p2[0])), float(0.5 * (p1[1] + p2[1])))
                 for frac in (0.50, 0.38, 0.62):
                     for off in (0.0, 0.35, -0.35):
-                        cand = (float(p1[0] + frac * seg_vec[0] + off * nrm[0]), float(p1[1] + frac * seg_vec[1] + off * nrm[1]))
-                        if all(math.hypot(cand[0] - ux, cand[1] - uy) > 0.55 for ux, uy in used_lps):
+                        cand = (
+                            float(p1[0] + frac * seg_vec[0] + off * nrm[0]),
+                            float(p1[1] + frac * seg_vec[1] + off * nrm[1]),
+                        )
+                        if all(
+                            math.hypot(cand[0] - ux, cand[1] - uy) > 0.55 for ux, uy in used_lps
+                        ):
                             best_lp = cand
                             break
                     else:

@@ -95,7 +95,13 @@ def ligplot(
         ligand_file=ligand_file,
         compute_sasa=sasa,
     )
-    if ligand_file is not None and st.external_ligand_key is not None and ligand is None and res_id is None and ligand_residues is None:
+    if (
+        ligand_file is not None
+        and st.external_ligand_key is not None
+        and ligand is None
+        and res_id is None
+        and ligand_residues is None
+    ):
         lig_res = [st.external_ligand_key]
     else:
         lig_res = select_ligand_residues(
@@ -105,7 +111,9 @@ def ligplot(
             res_id=res_id,
             ligand_residues=ligand_residues,
         )
-    cs = detect_interactions(st, lig_res, side_b_residues=None, mode="ligplot", smiles=smiles, params=params)
+    cs = detect_interactions(
+        st, lig_res, side_b_residues=None, mode="ligplot", smiles=smiles, params=params
+    )
     scene = build_ligplot_scene(
         st,
         lig_res,
@@ -117,8 +125,12 @@ def ligplot(
         show_legend=show_legend,
         truncate_cofactors=truncate_cofactors,
     )
-    out_paths, tsv_path = _save_outputs(scene, cs, output, theme=theme, dpi=dpi, contacts_tsv=contacts_tsv)
-    return DiagramResult(scene=scene, contacts=cs, structure=st, output_paths=out_paths, contacts_tsv=tsv_path)
+    out_paths, tsv_path = _save_outputs(
+        scene, cs, output, theme=theme, dpi=dpi, contacts_tsv=contacts_tsv
+    )
+    return DiagramResult(
+        scene=scene, contacts=cs, structure=st, output_paths=out_paths, contacts_tsv=tsv_path
+    )
 
 
 def dimplot(
@@ -169,8 +181,12 @@ def dimplot(
         show_atom_names=show_atom_names,
         show_legend=show_legend,
     )
-    out_paths, tsv_path = _save_outputs(scene, cs, output, theme=theme, dpi=dpi, contacts_tsv=contacts_tsv)
-    return DiagramResult(scene=scene, contacts=cs, structure=st, output_paths=out_paths, contacts_tsv=tsv_path)
+    out_paths, tsv_path = _save_outputs(
+        scene, cs, output, theme=theme, dpi=dpi, contacts_tsv=contacts_tsv
+    )
+    return DiagramResult(
+        scene=scene, contacts=cs, structure=st, output_paths=out_paths, contacts_tsv=tsv_path
+    )
 
 
 def antibody(
@@ -250,7 +266,9 @@ def antibody(
         show_atom_names=show_atom_names,
         show_legend=show_legend,
     )
-    out_paths, tsv_path = _save_outputs(scene, cs, output, theme=theme, dpi=dpi, contacts_tsv=contacts_tsv)
+    out_paths, tsv_path = _save_outputs(
+        scene, cs, output, theme=theme, dpi=dpi, contacts_tsv=contacts_tsv
+    )
     return DiagramResult(
         scene=scene,
         contacts=cs,

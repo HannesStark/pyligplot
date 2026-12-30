@@ -215,7 +215,11 @@ def _add_local_hydrogens(
             elif rb in relevant_residues and structure.is_polymer_residue(ra):
                 hydride_residues.add(ra)
 
-    sub_parts = [structure.residue_to_indices[r] for r in hydride_residues if r in structure.residue_to_indices]
+    sub_parts = [
+        structure.residue_to_indices[r]
+        for r in hydride_residues
+        if r in structure.residue_to_indices
+    ]
     if not sub_parts:
         return donor_h, set()
     sub_indices = np.sort(np.concatenate(sub_parts))
@@ -269,7 +273,9 @@ def _add_local_hydrogens(
     need_hydride_res = [
         rk
         for rk in relevant_residues
-        if rk not in res_with_explicit_h and not structure.is_water(rk) and not structure.is_metal(rk)
+        if rk not in res_with_explicit_h
+        and not structure.is_water(rk)
+        and not structure.is_metal(rk)
     ]
     if not need_hydride_res:
         return donor_h, pre_existing
@@ -324,7 +330,11 @@ def _add_local_hydrogens(
             is_ar = rb.GetIsAromatic()
             kbt = kb.GetBondType()
             if is_ar:
-                bt = struc.BondType.AROMATIC_DOUBLE if kbt == Chem.BondType.DOUBLE else struc.BondType.AROMATIC_SINGLE
+                bt = (
+                    struc.BondType.AROMATIC_DOUBLE
+                    if kbt == Chem.BondType.DOUBLE
+                    else struc.BondType.AROMATIC_SINGLE
+                )
             elif kbt == Chem.BondType.DOUBLE:
                 bt = struc.BondType.DOUBLE
             elif kbt == Chem.BondType.TRIPLE:
@@ -345,11 +355,17 @@ def _add_local_hydrogens(
                 i, j = int(row[0]), int(row[1])
                 if prot_elems[i] == "H" and j in prot_to_global:
                     g_j = prot_to_global[j]
-                    if g_j not in pre_existing and structure.atom_to_residue[g_j] not in res_with_explicit_h:
+                    if (
+                        g_j not in pre_existing
+                        and structure.atom_to_residue[g_j] not in res_with_explicit_h
+                    ):
                         donor_h.setdefault(g_j, []).append(protonated.coord[i].copy())
                 elif prot_elems[j] == "H" and i in prot_to_global:
                     g_i = prot_to_global[i]
-                    if g_i not in pre_existing and structure.atom_to_residue[g_i] not in res_with_explicit_h:
+                    if (
+                        g_i not in pre_existing
+                        and structure.atom_to_residue[g_i] not in res_with_explicit_h
+                    ):
                         donor_h.setdefault(g_i, []).append(protonated.coord[j].copy())
     except Exception as exc:
         logger.debug("Hydride local protonation fallback triggered: %s", exc)
@@ -428,7 +444,9 @@ def _perceive_chemistry(
     non_poly_a = [
         r
         for r in sorted(ligand_residues)
-        if not structure.is_polymer_residue(r) and not structure.is_metal(r) and not structure.is_water(r)
+        if not structure.is_polymer_residue(r)
+        and not structure.is_metal(r)
+        and not structure.is_water(r)
     ]
     if smiles and non_poly_a:
         smol, smap = build_rdkit_mol_for_residues(structure, non_poly_a, smiles=smiles)
@@ -436,7 +454,9 @@ def _perceive_chemistry(
             smiles_override = (smol, smap)
 
     if use_hydride:
-        donor_h, explicit_h_atoms = _add_local_hydrogens(structure, relevant_residues, smiles_override=smiles_override)
+        donor_h, explicit_h_atoms = _add_local_hydrogens(
+            structure, relevant_residues, smiles_override=smiles_override
+        )
     else:
         donor_h, explicit_h_atoms = {}, set()
 
@@ -444,7 +464,9 @@ def _perceive_chemistry(
     # 1. ALL non-polymer covalent connected components (both Side A and Side B, keeping multi-residue peptides intact!)
     # 2. Modified polymer residues (PSU, 5MC, 7MG, KCX, SEP, TPO, PTR, HYP, ALY, CSO, etc.)
     rdkit_typed: set[int] = set()
-    rdkit_groups: list[tuple[list[ResidueKey], str | None, bool]] = []  # (residues, smiles, is_modified_polymer)
+    rdkit_groups: list[
+        tuple[list[ResidueKey], str | None, bool]
+    ] = []  # (residues, smiles, is_modified_polymer)
 
     if non_poly_a:
         rdkit_groups.append((non_poly_a, smiles, False))
@@ -453,7 +475,9 @@ def _perceive_chemistry(
     side_b_nonpoly = [
         rk
         for rk in sorted(relevant_residues - ligand_residues)
-        if not structure.is_polymer_residue(rk) and not structure.is_metal(rk) and not structure.is_water(rk)
+        if not structure.is_polymer_residue(rk)
+        and not structure.is_metal(rk)
+        and not structure.is_water(rk)
     ]
     visited_np: set[ResidueKey] = set()
     for rk in side_b_nonpoly:
@@ -466,7 +490,12 @@ def _perceive_chemistry(
             cur = q.pop(0)
             comp.append(cur)
             for nb in sorted(res_cov_adj.get(cur, set())):
-                if nb not in visited_np and not structure.is_polymer_residue(nb) and not structure.is_metal(nb) and not structure.is_water(nb):
+                if (
+                    nb not in visited_np
+                    and not structure.is_polymer_residue(nb)
+                    and not structure.is_metal(nb)
+                    and not structure.is_water(nb)
+                ):
                     visited_np.add(nb)
                     q.append(nb)
         rdkit_groups.append((sorted(comp), None, False))
@@ -474,9 +503,13 @@ def _perceive_chemistry(
     # Modified polymer residues (non-standard AA or non-canonical NA)
     for rk in sorted(relevant_residues):
         rn = rk.res_name.upper()
-        if structure.is_protein_residue(rk) and rn not in STANDARD_AA and rn not in _PROTONATION_ALIAS_AA:
-            rdkit_groups.append(([rk], None, True))
-        elif structure.is_nucleic_residue(rk) and rn not in _NA_DONORS:
+        if (
+            structure.is_protein_residue(rk)
+            and rn not in STANDARD_AA
+            and rn not in _PROTONATION_ALIAS_AA
+            or structure.is_nucleic_residue(rk)
+            and rn not in _NA_DONORS
+        ):
             rdkit_groups.append(([rk], None, True))
 
     neg_smarts = [
@@ -500,7 +533,9 @@ def _perceive_chemistry(
         if smiles_override is not None and group_smiles is not None and group_res == non_poly_a:
             mol, rd_to_struct = smiles_override
         else:
-            mol, rd_to_struct = build_rdkit_mol_for_residues(structure, group_res, smiles=group_smiles)
+            mol, rd_to_struct = build_rdkit_mol_for_residues(
+                structure, group_res, smiles=group_smiles
+            )
         if mol is None:
             continue
         sanitized_ok = True
@@ -557,7 +592,9 @@ def _perceive_chemistry(
 
             if z in (7, 8, 16):
                 # Subtract 1 implicit H if atom has an unmodeled external polymer bond
-                eff_h = max(0, tot_h - (1 if (is_mod_poly and s_idx in inter_res_bonded_atoms) else 0))
+                eff_h = max(
+                    0, tot_h - (1 if (is_mod_poly and s_idx in inter_res_bonded_atoms) else 0)
+                )
                 has_donor_h = (eff_h > 0) if sanitized_ok else (s_idx in donor_h)
                 if has_donor_h:
                     donors.add(s_idx)
@@ -587,7 +624,13 @@ def _perceive_chemistry(
             if r_idx not in dipole_rd:
                 # For modified polymer backbone N/O, avoid false terminal charges when linked in chain
                 skip_poly_bb_chg = is_mod_poly and (
-                    (an_s == "N" and (s_idx in inter_res_bonded_atoms or rk_s != chain_first_poly.get(rk_s.chain_id)))
+                    (
+                        an_s == "N"
+                        and (
+                            s_idx in inter_res_bonded_atoms
+                            or rk_s != chain_first_poly.get(rk_s.chain_id)
+                        )
+                    )
                     or (an_s == "O" and rk_s != chain_last_poly.get(rk_s.chain_id))
                 )
                 if not skip_poly_bb_chg:
@@ -700,14 +743,20 @@ def _perceive_chemistry(
                         acceptors.add(idx)
                         rotatable_donors.add(idx)
                 else:
-                    if an in _AA_DONORS.get(parent_aa, set()):
-                        if not (parent_aa == "CYS" and an == "SG" and (len(nbs) >= 2 or idx in disulf_sg_atoms)):
-                            donors.add(idx)
+                    if an in _AA_DONORS.get(parent_aa, set()) and not (
+                        parent_aa == "CYS"
+                        and an == "SG"
+                        and (len(nbs) >= 2 or idx in disulf_sg_atoms)
+                    ):
+                        donors.add(idx)
                     if an in _AA_ACCEPTORS.get(parent_aa, set()):
                         acceptors.add(idx)
-                    if an in _AA_ROTATABLE_DONORS.get(parent_aa, set()):
-                        if not (parent_aa == "CYS" and an == "SG" and (len(nbs) >= 2 or idx in disulf_sg_atoms)):
-                            rotatable_donors.add(idx)
+                    if an in _AA_ROTATABLE_DONORS.get(parent_aa, set()) and not (
+                        parent_aa == "CYS"
+                        and an == "SG"
+                        and (len(nbs) >= 2 or idx in disulf_sg_atoms)
+                    ):
+                        rotatable_donors.add(idx)
                     if an in _AA_POS_ATOMS.get(parent_aa, set()):
                         positive.add(idx)
                     if an in _AA_NEG_ATOMS.get(parent_aa, set()):
@@ -716,12 +765,14 @@ def _perceive_chemistry(
                 if el in _HYDROPHOBIC_ELEMENTS:
                     hydrophobic.add(idx)
             elif is_na:
-                if an in _NA_DONORS.get(rn, set()):
+                if an in _NA_DONORS.get(rn, set()) and (
+                    an not in ("O3'", "O5'")
+                    or (idx not in inter_res_bonded_atoms and len(nbs) <= 1)
+                ):
                     # Only free terminal O3'/O5' (<=1 heavy neighbor, not phosphorylated or linked!) can donate
-                    if an not in ("O3'", "O5'") or (idx not in inter_res_bonded_atoms and len(nbs) <= 1):
-                        donors.add(idx)
-                        if an in _NA_ROTATABLE_DONORS:
-                            rotatable_donors.add(idx)
+                    donors.add(idx)
+                    if an in _NA_ROTATABLE_DONORS:
+                        rotatable_donors.add(idx)
                 if an in _NA_ACCEPTORS.get(rn, set()):
                     acceptors.add(idx)
                 if an in _NA_NEG_ATOMS:
@@ -813,7 +864,9 @@ def _check_hbond_geometry(
             haa_min = min((_angle_deg(h_pos, a_pos, aa) for aa in a_ants), default=180.0)
             daa_min = min((_angle_deg(d_pos, a_pos, aa) for aa in a_ants), default=180.0)
             if haa_min < params.hb_min_angle or daa_min < params.hb_min_angle:
-                best_reason = f"H/D...A-AA angle {min(haa_min, daa_min):.1f} < {params.hb_min_angle:.1f}"
+                best_reason = (
+                    f"H/D...A-AA angle {min(haa_min, daa_min):.1f} < {params.hb_min_angle:.1f}"
+                )
                 continue
             if best_pass is None or ha_dist < best_pass[0]:
                 best_pass = (ha_dist, dha, haa_min)
@@ -825,11 +878,23 @@ def _check_hbond_geometry(
     if d_ants:
         ada_min = min(_angle_deg(da, d_pos, a_pos) for da in d_ants)
         if ada_min < params.hb_min_angle:
-            return False, None, None, None, f"DA-D...A angle {ada_min:.1f} < {params.hb_min_angle:.1f}"
+            return (
+                False,
+                None,
+                None,
+                None,
+                f"DA-D...A angle {ada_min:.1f} < {params.hb_min_angle:.1f}",
+            )
     if a_ants:
         daa_min = min(_angle_deg(d_pos, a_pos, aa) for aa in a_ants)
         if daa_min < params.hb_min_angle:
-            return False, None, None, None, f"D...A-AA angle {daa_min:.1f} < {params.hb_min_angle:.1f}"
+            return (
+                False,
+                None,
+                None,
+                None,
+                f"D...A-AA angle {daa_min:.1f} < {params.hb_min_angle:.1f}",
+            )
     return True, None, None, None, ""
 
 
@@ -905,7 +970,15 @@ def detect_interactions(
     elems = np.char.upper(structure.atoms.element.astype(str))
     atom_names = np.char.strip(structure.atoms.atom_name.astype(str))
 
-    search_cutoff = max(cfg.nb_max, cfg.salt_bridge_max, cfg.hb_da_max + cfg.near_miss_margin, cfg.metal_max + 0.4) + 0.2
+    search_cutoff = (
+        max(
+            cfg.nb_max,
+            cfg.salt_bridge_max,
+            cfg.hb_da_max + cfg.near_miss_margin,
+            cfg.metal_max + 0.4,
+        )
+        + 0.2
+    )
     tree_a = cKDTree(coords[idx_a])
     tree_b = cKDTree(coords[idx_b]) if len(idx_b) > 0 else None
 
@@ -948,7 +1021,9 @@ def detect_interactions(
             w_idx = structure.heavy_indices(all_waters)
             if len(w_idx) > 0:
                 w_tree = cKDTree(coords[w_idx])
-                w_cut = max(cfg.hb_da_max, cfg.metal_max + 0.65) if has_focal_metal else cfg.hb_da_max
+                w_cut = (
+                    max(cfg.hb_da_max, cfg.metal_max + 0.65) if has_focal_metal else cfg.hb_da_max
+                )
                 w_hits_a = {i for sub in tree_a.query_ball_tree(w_tree, r=w_cut) for i in sub}
                 if explicit_water_metal_pairs:
                     w_idx_pos = {int(wi): pos for pos, wi in enumerate(w_idx)}
@@ -957,7 +1032,15 @@ def detect_interactions(
                             w_hits_a.add(w_idx_pos[wi])
                 if w_hits_a:
                     if mode != "ligplot":
-                        w_hits_b = {i for sub in tree_b.query_ball_tree(w_tree, r=cfg.hb_da_max) for i in sub} if tree_b is not None else set()
+                        w_hits_b = (
+                            {
+                                i
+                                for sub in tree_b.query_ball_tree(w_tree, r=cfg.hb_da_max)
+                                for i in sub
+                            }
+                            if tree_b is not None
+                            else set()
+                        )
                         w_hits_keep = sorted(w_hits_a & w_hits_b)
                     else:
                         w_hits_keep = sorted(w_hits_a)
@@ -972,7 +1055,9 @@ def detect_interactions(
                         if tree_b is not None:
                             for hits in w_sub_tree.query_ball_tree(tree_b, r=cfg.hb_da_max):
                                 for local_j in hits:
-                                    contacting_b_res.add(structure.atom_to_residue[int(idx_b[local_j])])
+                                    contacting_b_res.add(
+                                        structure.atom_to_residue[int(idx_b[local_j])]
+                                    )
 
     explicit_cov_pairs: set[tuple[int, int]] = set()
     explicit_disulf_pairs: set[tuple[int, int]] = set()
@@ -992,7 +1077,11 @@ def detect_interactions(
                 explicit_metal_pairs.add(pair)
 
     # Scope chemistry/Hydride strictly to contacting residues (keeps large DIMPLOT/cryo-EM complexes fast!)
-    relevant_residues = (side_a_set if mode == "ligplot" else contacting_a_res) | contacting_b_res | water_res_candidates
+    relevant_residues = (
+        (side_a_set if mode == "ligplot" else contacting_a_res)
+        | contacting_b_res
+        | water_res_candidates
+    )
     chem = _perceive_chemistry(
         structure,
         relevant_residues,
@@ -1026,11 +1115,7 @@ def detect_interactions(
                 continue
 
         if (gi, gj) in explicit_disulf_pairs or (
-            ea == "S"
-            and eb == "S"
-            and ana == "SG"
-            and anb == "SG"
-            and dist <= cfg.disulfide_max
+            ea == "S" and eb == "S" and ana == "SG" and anb == "SG" and dist <= cfg.disulfide_max
         ):
             summary.disulfide_bonds.append(
                 InteractionRecord("disulfide", gi, gj, ra, rb, ana, anb, dist)
@@ -1084,7 +1169,9 @@ def detect_interactions(
 
         if ea in _POLAR_ELEMENTS and eb in _POLAR_ELEMENTS:
             if dist <= cfg.hb_da_max:
-                ok, d_side, h_dist, dha, haa, reason = _evaluate_pair_hbond(gi, gj, coords, chem, cfg)
+                ok, d_side, h_dist, dha, haa, reason = _evaluate_pair_hbond(
+                    gi, gj, coords, chem, cfg
+                )
                 if ok:
                     summary.hbonds.append(
                         InteractionRecord(
@@ -1105,11 +1192,13 @@ def detect_interactions(
                     hbond_atom_pairs.add((gi, gj))
                 else:
                     summary.rejected.append(ContactDiagnostic(ra, rb, ana, anb, dist, reason))
-            elif dist <= cfg.hb_da_max + cfg.near_miss_margin:
-                if (gi in chem.donors and gj in chem.acceptors) or (gj in chem.donors and gi in chem.acceptors):
-                    summary.near_misses.append(
-                        ContactDiagnostic(ra, rb, ana, anb, dist, f"D-A near miss ({dist:.2f} A)")
-                    )
+            elif dist <= cfg.hb_da_max + cfg.near_miss_margin and (
+                (gi in chem.donors and gj in chem.acceptors)
+                or (gj in chem.donors and gi in chem.acceptors)
+            ):
+                summary.near_misses.append(
+                    ContactDiagnostic(ra, rb, ana, anb, dist, f"D-A near miss ({dist:.2f} A)")
+                )
 
         if dist <= cfg.salt_bridge_max and (gi, gj) not in hbond_atom_pairs:
             is_opp_charge = (gi in chem.positive and gj in chem.negative) or (
@@ -1122,8 +1211,16 @@ def detect_interactions(
                 salt_res_pairs.add((ra, rb))
                 salt_atom_pairs.add((gi, gj))
 
-        if dist <= cfg.nb_max and (gi, gj) not in hbond_atom_pairs and (gi, gj) not in salt_atom_pairs:
-            is_nb = True if cfg.nonbonded_mode == "hbplus" else (gi in chem.hydrophobic and gj in chem.hydrophobic)
+        if (
+            dist <= cfg.nb_max
+            and (gi, gj) not in hbond_atom_pairs
+            and (gi, gj) not in salt_atom_pairs
+        ):
+            is_nb = (
+                True
+                if cfg.nonbonded_mode == "hbplus"
+                else (gi in chem.hydrophobic and gj in chem.hydrophobic)
+            )
             if is_nb:
                 summary.hydrophobic.append(
                     InteractionRecord("hydrophobic", gi, gj, ra, rb, ana, anb, dist)
@@ -1134,7 +1231,11 @@ def detect_interactions(
         w_tree = cKDTree(coords[water_oxygens])
         w_cut = max(cfg.hb_da_max, cfg.metal_max + 0.65) if has_focal_metal else cfg.hb_da_max
         w_to_a = w_tree.query_ball_tree(tree_a, r=w_cut)
-        w_to_b = w_tree.query_ball_tree(tree_b, r=cfg.hb_da_max) if tree_b is not None else [[] for _ in water_oxygens]
+        w_to_b = (
+            w_tree.query_ball_tree(tree_b, r=cfg.hb_da_max)
+            if tree_b is not None
+            else [[] for _ in water_oxygens]
+        )
 
         for local_w, wi_np in enumerate(water_oxygens):
             wi = int(wi_np)
