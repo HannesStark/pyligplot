@@ -30,7 +30,11 @@ def _add_common_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--nb-max", type=float, default=3.90, help="Max non-bonded/hydrophobic distance in A (default: 3.90)")
     p.add_argument("--nonbonded", choices=("hbplus", "apolar"), default="hbplus", help="Non-bonded contact definition (default: hbplus)")
     p.add_argument("--no-waters", action="store_true", help="Exclude water molecules")
-    p.add_argument("--no-filter-waters", action="store_true", help="Keep all ligand-contacting waters (not only bridging waters)")
+    p.add_argument(
+        "--no-filter-waters",
+        action="store_true",
+        help="Keep all ligand-contacting waters (LIGPLOT only; DIMPLOT/Antibody keep bridging waters only)",
+    )
     p.add_argument("--include-salts", action="store_true", help="Include bystander crystallization buffers/salts in pocket")
     p.add_argument("--no-hydride", action="store_true", help="Disable Hydride H-placement and use heavy-atom H-bond rules only")
     p.add_argument("--json", action="store_true", help="Print JSON summary metrics to stdout")

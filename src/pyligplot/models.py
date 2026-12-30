@@ -425,7 +425,8 @@ class Scene2D:
         xmin = float(np.min(xs)) - margin
         xmax = float(np.max(xs)) + margin
         # Guarantee enough canvas width for a clean title and non-clipping legend
-        min_w = 16.0 if self.show_legend else 8.0
+        title_min_w = (len(" ".join(self.title.splitlines())) * 0.34 + 3.0) if self.title else 0.0
+        min_w = max(16.0 if self.show_legend else 8.0, title_min_w)
         if xmax - xmin < min_w:
             pad = 0.5 * (min_w - (xmax - xmin))
             xmin -= pad
@@ -436,10 +437,10 @@ class Scene2D:
         self.width = self.xmax - self.xmin
 
         if self.show_legend:
-            cols = max(1, int((self.width - 1.2) // 4.6))
+            cols = max(1, int((self.width - 1.2) // 5.2))
             n_items = self.legend_item_count()
             self.legend_rows = max(1, int(np.ceil(n_items / cols)))
-            extra_bottom = max(legend_height, 1.3 + 0.95 * self.legend_rows)
+            extra_bottom = max(legend_height, 1.5 + 1.05 * self.legend_rows)
         else:
             self.legend_rows = 0
             extra_bottom = 0.0

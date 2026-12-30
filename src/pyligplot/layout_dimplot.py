@@ -44,7 +44,6 @@ class _InterfaceSlot:
     width: float = 2.4
     x_center: float = 0.0
     y_anchor: float = 0.0
-    is_repeat: bool = False
 
 
 def _orient_interface_residue(
@@ -427,11 +426,11 @@ def _rotate_scene_portrait(scene: Scene2D) -> None:
     # Track rightmost extent of right-side residue labels per vertical strip for clean CDR bracket clearance
     rotated_labels: list[TextLabel2D] = []
     right_label_max_x: list[tuple[float, float]] = []  # (y, x_right)
+    deferred_water_labels: list[tuple[TextLabel2D, float, float, float]] = []  # (lb, rx, ry, w_est)
     for lb in scene.labels:
         rx, ry = _rot(lb.x, lb.y)
-        w_est = max(lb.box_w, len(lb.text) * lb.font_size * 0.034)
+        w_est = max(lb.box_w, len(lb.text) * lb.font_size * 0.036)
         if lb.role == "domain1_res":
-            # Left side of vertical divider: extend text leftward away from atoms/arcs
             new_x = rx - 0.18
             rotated_labels.append(
                 TextLabel2D(
@@ -447,7 +446,6 @@ def _rotate_scene_portrait(scene: Scene2D) -> None:
                 )
             )
         elif lb.role == "domain2_res" or lb.role.startswith("cdr_"):
-            # Right side of vertical divider: extend text rightward away from atoms/arcs
             new_x = rx + 0.18
             right_label_max_x.append((ry, new_x + w_est))
             rotated_labels.append(
@@ -464,20 +462,7 @@ def _rotate_scene_portrait(scene: Scene2D) -> None:
                 )
             )
         elif lb.role == "water_res":
-            # Keep water labels cleanly clear of their cyan water sphere after 90-deg rotation
-            rotated_labels.append(
-                TextLabel2D(
-                    rx - 0.15,
-                    ry + 0.34,
-                    text=lb.text,
-                    font_size=lb.font_size,
-                    role=lb.role,
-                    bold=lb.bold,
-                    align="center",
-                    box_w=w_est,
-                    box_h=lb.box_h,
-                )
-            )
+            deferred_water_labels.append((lb, rx, ry, w_est))
         else:
             rotated_labels.append(
                 TextLabel2D(
@@ -490,6 +475,96 @@ def _rotate_scene_portrait(scene: Scene2D) -> None:
                     align=lb.align,
                     box_w=w_est,
                     box_h=lb.box_h,
+                )
+            )
+
+    # Re-place portrait water labels directly against ALL rotated atoms, arcs, and labels so zero collisions occur
+    if deferred_water_labels:
+        port_boxes: list[tuple[float, float, float, float]] = []
+        for lb in rotated_labels:
+            bw_i = max(lb.box_w, len(lb.text) * lb.font_size * 0.034)
+            bh_i = max(lb.box_h, lb.font_size * 0.064)
+            if lb.align == "left":
+                port_boxes.append((lb.x, lb.y - bh_i * 0.5, lb.x + bw_i, lb.y + bh_i * 0.5))
+            elif lb.align == "right":
+                port_boxes.append((lb.x - bw_i, lb.y - bh_i * 0.5, lb.x, lb.y + bh_i * 0.5))
+            else:
+                port_boxes.append((lb.x - bw_i * 0.5, lb.y - bh_i * 0.5, lb.x + bw_i * 0.5, lb.y + bh_i * 0.5))
+        port_arc_mids = [
+            (
+                a.cx + a.radius * math.cos(math.radians(a.angle_deg)),
+                a.cy + a.radius * math.sin(math.radians(a.angle_deg)),
+            )
+            for a in scene.hydrophobic_arcs
+        ]
+        water_atoms = [at for at in scene.atoms if at.role == "water"]
+        for lb, rx, ry, w_est in deferred_water_labels:
+            # Find nearest rotated water sphere as anchor
+            if water_atoms:
+                wa = min(water_atoms, key=lambda a: math.hypot(a.x - rx, a.y - ry))
+                wx_p, wy_p = wa.x, wa.y
+            else:
+                wx_p, wy_p = rx, ry
+            bh = max(lb.box_h, lb.font_size * 0.065)
+            cands_p: list[tuple[float, float, str]] = [
+                (wx_p, wy_p + 0.58, "center"),
+                (wx_p, wy_p - 0.58, "center"),
+                (wx_p + 0.42, wy_p + 0.46, "left"),
+                (wx_p - 0.42, wy_p + 0.46, "right"),
+                (wx_p + 0.42, wy_p - 0.46, "left"),
+                (wx_p - 0.42, wy_p - 0.46, "right"),
+                (wx_p + 0.46, wy_p, "left"),
+                (wx_p - 0.46, wy_p, "right"),
+                (wx_p, wy_p + 0.98, "center"),
+                (wx_p, wy_p - 0.98, "center"),
+            ]
+            best_c = cands_p[0]
+            best_pen = float("inf")
+            for idx_c, (cx, cy, al) in enumerate(cands_p):
+                if al == "left":
+                    x0, x1 = cx, cx + w_est
+                elif al == "right":
+                    x0, x1 = cx - w_est, cx
+                else:
+                    x0, x1 = cx - w_est * 0.5, cx + w_est * 0.5
+                y0, y1 = cy - bh * 0.5, cy + bh * 0.5
+                pen = 0.05 * idx_c
+                for bx0, by0, bx1, by1 in port_boxes:
+                    if x0 < bx1 and x1 > bx0 and y0 < by1 and y1 > by0:
+                        pen += 30.0
+                for at in scene.atoms:
+                    px_c = float(np.clip(at.x, x0, x1))
+                    py_c = float(np.clip(at.y, y0, y1))
+                    if math.hypot(at.x - px_c, at.y - py_c) < at.radius + 0.08:
+                        pen += 45.0
+                for amx, amy in port_arc_mids:
+                    px_c = float(np.clip(amx, x0, x1))
+                    py_c = float(np.clip(amy, y0, y1))
+                    if math.hypot(amx - px_c, amy - py_c) < 0.34:
+                        pen += 35.0
+                if pen < best_pen:
+                    best_pen = pen
+                    best_c = (cx, cy, al)
+                    if pen < 0.2:
+                        break
+            cx, cy, al = best_c
+            if al == "left":
+                port_boxes.append((cx, cy - bh * 0.5, cx + w_est, cy + bh * 0.5))
+            elif al == "right":
+                port_boxes.append((cx - w_est, cy - bh * 0.5, cx, cy + bh * 0.5))
+            else:
+                port_boxes.append((cx - w_est * 0.5, cy - bh * 0.5, cx + w_est * 0.5, cy + bh * 0.5))
+            rotated_labels.append(
+                TextLabel2D(
+                    cx,
+                    cy,
+                    text=lb.text,
+                    font_size=lb.font_size,
+                    role="water_res",
+                    bold=lb.bold,
+                    align=al,  # type: ignore[arg-type]
+                    box_w=w_est,
+                    box_h=bh,
                 )
             )
     scene.labels = rotated_labels
@@ -659,8 +734,6 @@ def build_dimplot_scene(
     row_bot_slots: list[list[_InterfaceSlot]] = []
     row_top_heights: list[float] = []
     row_bot_heights: list[float] = []
-    seen_top_once: set[ResidueKey] = set()
-    seen_bot_once: set[ResidueKey] = set()
 
     for _r_idx, (t_res_list, b_res_list) in enumerate(rows):
         t_slots: list[_InterfaceSlot] = []
@@ -669,8 +742,6 @@ def build_dimplot_scene(
         max_bh = 2.6
 
         for rk in t_res_list:
-            is_rep = rk in seen_top_once
-            seen_top_once.add(rk)
             lbl_len = len(rk.label()) + (1 if top_occ_count.get(rk, 1) > 1 else 0)
             is_exp = rk in explicit_top
             if is_exp:
@@ -685,14 +756,12 @@ def build_dimplot_scene(
                 mn_x, mx_x, h = _orient_interface_residue(draw, top_contact_atoms.get(rk, []), side="top")
                 w = max(2.6, (mx_x - mn_x) + 1.45, lbl_len * 0.26 + 0.9)
                 max_th = max(max_th, h + 2.0)
-                t_slots.append(_InterfaceSlot(rk, True, None, draw, top_contact_atoms.get(rk, []), width=w, is_repeat=is_rep))
+                t_slots.append(_InterfaceSlot(rk, True, None, draw, top_contact_atoms.get(rk, []), width=w))
             else:
                 w = max(2.35, lbl_len * 0.26 + 0.9)
-                t_slots.append(_InterfaceSlot(rk, False, None, None, None, width=w, is_repeat=is_rep))
+                t_slots.append(_InterfaceSlot(rk, False, None, None, None, width=w))
 
         for rk in b_res_list:
-            is_rep = rk in seen_bot_once
-            seen_bot_once.add(rk)
             lbl_len = len(rk.label()) + (1 if bot_occ_count.get(rk, 1) > 1 else 0)
             is_exp = rk in explicit_bot
             loop = cdr_map.get(rk, "FR") if is_antibody else None
@@ -708,10 +777,10 @@ def build_dimplot_scene(
                 mn_x, mx_x, h = _orient_interface_residue(draw, bot_contact_atoms.get(rk, []), side="bottom")
                 w = max(2.6, (mx_x - mn_x) + 1.45, lbl_len * 0.26 + 0.9)
                 max_bh = max(max_bh, h + 2.2)
-                b_slots.append(_InterfaceSlot(rk, True, loop, draw, bot_contact_atoms.get(rk, []), width=w, is_repeat=is_rep))
+                b_slots.append(_InterfaceSlot(rk, True, loop, draw, bot_contact_atoms.get(rk, []), width=w))
             else:
                 w = max(2.35, lbl_len * 0.26 + 0.9)
-                b_slots.append(_InterfaceSlot(rk, False, loop, None, None, width=w, is_repeat=is_rep))
+                b_slots.append(_InterfaceSlot(rk, False, loop, None, None, width=w))
 
         row_top_slots.append(t_slots)
         row_bot_slots.append(b_slots)
@@ -719,8 +788,6 @@ def build_dimplot_scene(
         row_bot_heights.append(max_bh + (1.2 if is_antibody else 0.0))
 
     cursor_y = 0.0
-    row_divider_y: list[float] = []
-    row_x_bounds: list[tuple[float, float]] = []
     # Portrait mode rotates rows into side-by-side columns where horizontal residue + CDR labels need wider gutters
     row_gutter = (7.4 if is_antibody else 5.2) if orientation == "portrait" else 1.8
 
@@ -730,7 +797,6 @@ def build_dimplot_scene(
         if r_idx > 0:
             cursor_y -= th + row_gutter
         div_y = cursor_y
-        row_divider_y.append(div_y)
         cursor_y -= bh
 
         t_slots = row_top_slots[r_idx]
@@ -755,7 +821,6 @@ def build_dimplot_scene(
         bx0, bx1 = _assign_x(b_slots, row_w)
         rx0 = min(tx0, bx0) - 0.6
         rx1 = max(tx1, bx1) + 0.6
-        row_x_bounds.append((rx0, rx1))
 
         scene.dividers.append(DividerLine2D(rx0, div_y, rx1, div_y))
 
@@ -973,7 +1038,16 @@ def build_dimplot_scene(
             if any(tl.residue_a in top_row_sets[r_idx] for tl in w_top_links.get(w, []))
             and any(bl.residue_b in bot_row_sets[r_idx] for bl in w_bot_links.get(w, []))
         ]
-        # Order waters left-to-right by their linked partners' average X, then spread cleanly to avoid overlaps
+        # Count total rows each water appears in (so repeated bridging waters carry '*' like repeated residues)
+        water_row_counts: dict[ResidueKey, int] = {}
+        for w in row_waters:
+            water_row_counts[w] = sum(
+                1
+                for r_check in range(len(rows))
+                if any(tl.residue_a in top_row_sets[r_check] for tl in w_top_links.get(w, []))
+                and any(bl.residue_b in bot_row_sets[r_check] for bl in w_bot_links.get(w, []))
+            )
+
         water_targets: list[tuple[float, ResidueKey]] = []
         for wi_local, w_rk in enumerate(row_waters):
             linked_xs: list[float] = []
@@ -987,9 +1061,21 @@ def build_dimplot_scene(
             water_targets.append((wx, w_rk))
         water_targets.sort(key=lambda t: t[0])
 
-        # Enforce generous horizontal spacing so water spheres and labels never pile up on dense interfaces
+        # Build existing label boxes & arc midpoints for full collision avoidance of water labels
+        row_label_boxes: list[tuple[float, float, float, float]] = []
+        for lb in scene.labels:
+            bw_i = max(lb.box_w, len(lb.text) * lb.font_size * 0.034)
+            bh_i = max(lb.box_h, lb.font_size * 0.064)
+            row_label_boxes.append((lb.x - bw_i * 0.5, lb.y - bh_i * 0.5, lb.x + bw_i * 0.5, lb.y + bh_i * 0.5))
+        row_arc_mids = [
+            (
+                a.cx + a.radius * math.cos(math.radians(a.angle_deg)),
+                a.cy + a.radius * math.sin(math.radians(a.angle_deg)),
+            )
+            for a in scene.hydrophobic_arcs
+        ]
+
         placed_water_xs: list[float] = []
-        placed_water_label_boxes: list[tuple[float, float, float, float]] = []
         min_w_sep = 1.65
         for wi_local, (wx_pref, w_rk) in enumerate(water_targets):
             wx = wx_pref
@@ -1001,27 +1087,56 @@ def build_dimplot_scene(
             if len(w_idx) > 0:
                 row_atom_pos_2d[(r_idx, int(w_idx[0]))] = np.array([wx, wy], dtype=float)
             scene.atoms.append(Atom2D(wx, wy, 0.26, "O", "HOH", role="water"))
-            w_lbl = w_rk.label()
+
+            w_lbl = w_rk.label() + ("*" if water_row_counts.get(w_rk, 1) > 1 else "")
             bw = max(1.1, len(w_lbl) * 7.2 * 0.036)
-            bh = 0.44
-            # Alternate label above/below the divider and test clear offsets so water labels never collide
-            chosen_lx, chosen_ly = wx, wy + 0.50
+            bh = 0.45
             candidates_w = [
-                (wx, wy + (0.50 if wi_local % 2 == 0 else -0.50)),
-                (wx, wy + (-0.50 if wi_local % 2 == 0 else 0.50)),
-                (wx, wy + 0.92),
-                (wx, wy - 0.92),
-                (wx + 0.65, wy + 0.50),
-                (wx - 0.65, wy - 0.50),
+                (wx + 0.42, wy + (0.48 if wi_local % 2 == 0 else -0.48), "left"),
+                (wx - 0.42, wy + (0.48 if wi_local % 2 == 0 else -0.48), "right"),
+                (wx + 0.42, wy + (-0.48 if wi_local % 2 == 0 else 0.48), "left"),
+                (wx - 0.42, wy + (-0.48 if wi_local % 2 == 0 else 0.48), "right"),
+                (wx, wy + (0.54 if wi_local % 2 == 0 else -0.54), "center"),
+                (wx, wy + (-0.54 if wi_local % 2 == 0 else 0.54), "center"),
+                (wx, wy + 0.94, "center"),
+                (wx, wy - 0.94, "center"),
             ]
-            for clx, cly in candidates_w:
-                x0, x1 = clx - bw * 0.5, clx + bw * 0.5
+            best_cw = candidates_w[0]
+            best_pen = float("inf")
+            for idx_c, (clx, cly, cal) in enumerate(candidates_w):
+                if cal == "left":
+                    x0, x1 = clx, clx + bw
+                elif cal == "right":
+                    x0, x1 = clx - bw, clx
+                else:
+                    x0, x1 = clx - bw * 0.5, clx + bw * 0.5
                 y0, y1 = cly - bh * 0.5, cly + bh * 0.5
-                hit = any(x0 < bx1 and x1 > bx0 and y0 < by1 and y1 > by0 for bx0, by0, bx1, by1 in placed_water_label_boxes)
-                if not hit:
-                    chosen_lx, chosen_ly = clx, cly
-                    break
-            placed_water_label_boxes.append((chosen_lx - bw * 0.5, chosen_ly - bh * 0.5, chosen_lx + bw * 0.5, chosen_ly + bh * 0.5))
+                pen = 0.05 * idx_c
+                for bx0, by0, bx1, by1 in row_label_boxes:
+                    if x0 < bx1 and x1 > bx0 and y0 < by1 and y1 > by0:
+                        pen += 30.0
+                for at in scene.atoms:
+                    px_c = float(np.clip(at.x, x0, x1))
+                    py_c = float(np.clip(at.y, y0, y1))
+                    if math.hypot(at.x - px_c, at.y - py_c) < at.radius + 0.08:
+                        pen += 45.0
+                for amx, amy in row_arc_mids:
+                    px_c = float(np.clip(amx, x0, x1))
+                    py_c = float(np.clip(amy, y0, y1))
+                    if math.hypot(amx - px_c, amy - py_c) < 0.34:
+                        pen += 35.0
+                if pen < best_pen:
+                    best_pen = pen
+                    best_cw = (clx, cly, cal)
+                    if pen < 0.2:
+                        break
+            chosen_lx, chosen_ly, chosen_al = best_cw
+            if chosen_al == "left":
+                row_label_boxes.append((chosen_lx, chosen_ly - bh * 0.5, chosen_lx + bw, chosen_ly + bh * 0.5))
+            elif chosen_al == "right":
+                row_label_boxes.append((chosen_lx - bw, chosen_ly - bh * 0.5, chosen_lx, chosen_ly + bh * 0.5))
+            else:
+                row_label_boxes.append((chosen_lx - bw * 0.5, chosen_ly - bh * 0.5, chosen_lx + bw * 0.5, chosen_ly + bh * 0.5))
             scene.labels.append(
                 TextLabel2D(
                     chosen_lx,
@@ -1030,14 +1145,14 @@ def build_dimplot_scene(
                     font_size=7.2,
                     role="water_res",
                     bold=False,
-                    align="center",
+                    align=chosen_al,  # type: ignore[arg-type]
                     box_w=bw,
                     box_h=bh,
                 )
             )
 
     # Emit cross-interface explicit interaction lines STRICTLY within their own row (zero cross-row slashes!)
-    used_lps: list[tuple[float, float]] = []
+    used_lps: list[tuple[float, float]] = [(lb.x, lb.y) for lb in scene.labels if lb.role == "water_res"]
     for rec in explicit_recs:
         target_row: int | None = None
         for r_idx in range(len(rows)):
@@ -1072,7 +1187,20 @@ def build_dimplot_scene(
             if (r_idx, wrec.atom_a) in row_atom_pos_2d and (r_idx, wrec.atom_b) in row_atom_pos_2d:
                 p1 = row_atom_pos_2d[(r_idx, wrec.atom_a)]
                 p2 = row_atom_pos_2d[(r_idx, wrec.atom_b)]
-                lp = (float(0.5 * (p1[0] + p2[0])), float(0.5 * (p1[1] + p2[1])))
+                seg_vec = p2 - p1
+                seg_len = max(float(np.linalg.norm(seg_vec)), 1e-4)
+                nrm = np.array([-seg_vec[1], seg_vec[0]]) / seg_len
+                best_lp = (float(0.5 * (p1[0] + p2[0])), float(0.5 * (p1[1] + p2[1])))
+                for frac in (0.50, 0.38, 0.62):
+                    for off in (0.0, 0.35, -0.35):
+                        cand = (float(p1[0] + frac * seg_vec[0] + off * nrm[0]), float(p1[1] + frac * seg_vec[1] + off * nrm[1]))
+                        if all(math.hypot(cand[0] - ux, cand[1] - uy) > 0.55 for ux, uy in used_lps):
+                            best_lp = cand
+                            break
+                    else:
+                        continue
+                    break
+                used_lps.append(best_lp)
                 scene.interaction_lines.append(
                     InteractionLine2D(
                         float(p1[0]),
@@ -1081,7 +1209,7 @@ def build_dimplot_scene(
                         float(p2[1]),
                         kind="water_hbond",
                         distance=wrec.distance,
-                        label_pos=lp,
+                        label_pos=best_lp,
                     )
                 )
 

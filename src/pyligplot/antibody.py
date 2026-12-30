@@ -49,47 +49,54 @@ class _VDomainHit:
     cys1: int  # 0-based index of conserved Cys23 in sequence (may be estimated if N-term truncated)
     trp: int  # 0-based index of conserved Trp41 (Kabat H36/L35)
     cys2: int  # 0-based index of conserved Cys104 (Kabat H92/L88)
-    fr4: int  # 0-based index of conserved Trp118 / Phe118 (WGxG / FGxG)
+    fr4: int  # 0-based index of first modeled FR4 residue (W/F118 if intact, else G119 or X120)
     score: float
     is_vhh: bool = False
     cys1_estimated: bool = False
+    fr4_missing_prefix: int = 0  # 0=intact WGxG/FGxG, 1=missing W/F only, 2=missing W/F and G
 
 
-def _score_fr4_context(seq: str, j: int) -> tuple[float, float]:
-    """Score downstream FR4 J-region motif (e.g. WGQGTLVTVS / FGQGTKLEIK) for Heavy vs Light."""
+def _score_fr4_context(seq: str, j: int, missing_prefix: int = 0) -> tuple[float, float]:
+    """Score downstream FR4 J-region motif (e.g. WGQGTLVTVS / FGQGTKLEIK) for Heavy vs Light.
+
+    When W118/G119 (or F118/G119) is disordered in crystal structures, ``missing_prefix``
+    (1 or 2) aligns ``seq[j:]`` to canonical FR4 offset ``missing_prefix`` without stepping
+    backward into CDR3.
+    """
     n = len(seq)
     h_sc = 0.0
     l_sc = 0.0
-    tail = seq[j : min(n, j + 11)]
-    if len(tail) < 4:
-        return 0.0, 0.0
 
-    # Position j+4: strongly conserved Thr in both Heavy and Light FR4
-    if len(tail) >= 5 and tail[4] in ("T", "S"):
+    def _at(canon_off: int) -> str:
+        idx = j + canon_off - missing_prefix
+        return seq[idx] if 0 <= idx < n else ""
+
+    # Position +4: strongly conserved Thr in both Heavy and Light FR4
+    if _at(4) in ("T", "S"):
         h_sc += 2.0
         l_sc += 2.0
     # Heavy FR4: T-[LMVIQTA]-[VLIM]-T-V-S
-    if len(tail) >= 6 and tail[5] in ("L", "M", "V", "T", "Q", "I", "S"):
+    if _at(5) in ("L", "M", "V", "T", "Q", "I", "S"):
         h_sc += 1.2
-    if len(tail) >= 7 and tail[6] in ("V", "L", "I", "M"):
+    if _at(6) in ("V", "L", "I", "M"):
         h_sc += 1.2
-    if len(tail) >= 8 and tail[7] in ("T", "S"):
+    if _at(7) in ("T", "S"):
         h_sc += 1.2
-    if len(tail) >= 9 and tail[8] in ("V", "I", "L"):
+    if _at(8) in ("V", "I", "L"):
         h_sc += 1.2
-    if len(tail) >= 10 and tail[9] in ("S", "A", "T"):
+    if _at(9) in ("S", "A", "T"):
         h_sc += 0.8
 
     # Light FR4: T-[KRQ]-[LVIM]-[EDTV]-[ILV]-[KR]
-    if len(tail) >= 6 and tail[5] in ("K", "R", "Q", "L"):
+    if _at(5) in ("K", "R", "Q", "L"):
         l_sc += 1.4
-    if len(tail) >= 7 and tail[6] in ("L", "V", "I", "M"):
+    if _at(6) in ("L", "V", "I", "M"):
         l_sc += 1.2
-    if len(tail) >= 8 and tail[7] in ("E", "D", "T", "V"):
+    if _at(7) in ("E", "D", "T", "V"):
         l_sc += 1.4
-    if len(tail) >= 9 and tail[8] in ("I", "L", "V"):
+    if _at(8) in ("I", "L", "V"):
         l_sc += 1.2
-    if len(tail) >= 10 and tail[9] in ("K", "R", "L"):
+    if _at(9) in ("K", "R", "L"):
         l_sc += 1.0
     return h_sc, l_sc
 
@@ -102,8 +109,9 @@ def _score_v_domain_candidate(
     j: int,
     *,
     cys1_estimated: bool = False,
+    fr4_missing_prefix: int = 0,
 ) -> _VDomainHit | None:
-    """Score a candidate immunoglobulin V-domain quadruple (Cys23, Trp41, Cys104, W/FGxG)."""
+    """Score a candidate immunoglobulin V-domain quadruple (Cys23, Trp41, Cys104, FR4)."""
     n = len(seq)
     if not cys1_estimated and not (5 <= w - c1 <= 26):
         return None
@@ -111,37 +119,43 @@ def _score_v_domain_candidate(
         return None
     if not (2 <= j - c2 <= 50):
         return None
-    if j + 3 >= n:
+    if j + (4 - fr4_missing_prefix) > n:
         return None
 
-    fr4_seg = seq[j : j + 4]
-    h_fr4_ctx, l_fr4_ctx = _score_fr4_context(seq, j)
-
+    h_fr4_ctx, l_fr4_ctx = _score_fr4_context(seq, j, missing_prefix=fr4_missing_prefix)
     heavy_score = 0.0
     light_score = 0.0
     vhh_hint = False
 
-    if fr4_seg[0] == "W" and fr4_seg[1] == "G" and fr4_seg[3] in ("G", "A", "S"):
-        heavy_score += 5.0
-    elif fr4_seg[0] == "F" and fr4_seg[1] == "G" and fr4_seg[3] in ("G", "A", "S"):
-        light_score += 5.0
-    elif fr4_seg[1] == "G" and fr4_seg[3] == "G" and fr4_seg[0] in ("L", "V", "Y", "I", "H") and max(h_fr4_ctx, l_fr4_ctx) >= 4.0:
-        # Handle engineered/mutated FR4 starts like 1X9Q scFv (LGQGTLVTVS)
-        heavy_score += 1.8 if h_fr4_ctx >= l_fr4_ctx else 0.5
-        light_score += 1.8 if l_fr4_ctx > h_fr4_ctx else 0.5
-    elif fr4_seg[3] == "G" and max(h_fr4_ctx, l_fr4_ctx) >= 6.0:
-        # Handle disordered/missing W118/G119 at CDR-H3/FR4 boundary (e.g. camelid VHH ...QGTQVTVS / ...GQGTQVTVS)
-        heavy_score += 1.2 if h_fr4_ctx >= l_fr4_ctx else 0.3
-        light_score += 1.2 if l_fr4_ctx > h_fr4_ctx else 0.3
+    if fr4_missing_prefix == 0:
+        fr4_seg = seq[j : j + 4]
+        if fr4_seg[0] == "W" and fr4_seg[1] == "G" and fr4_seg[3] in ("G", "A", "S"):
+            heavy_score += 5.0
+        elif fr4_seg[0] == "F" and fr4_seg[1] == "G" and fr4_seg[3] in ("G", "A", "S"):
+            light_score += 5.0
+        elif (
+            fr4_seg[1] == "G"
+            and fr4_seg[3] == "G"
+            and fr4_seg[0] in ("L", "V", "Y", "I", "H")
+            and max(h_fr4_ctx, l_fr4_ctx) >= 4.0
+        ):
+            heavy_score += 1.8 if h_fr4_ctx >= l_fr4_ctx else 0.5
+            light_score += 1.8 if l_fr4_ctx > h_fr4_ctx else 0.5
+        else:
+            return None
+        if fr4_seg[3] == "G":
+            heavy_score += 1.5
+            light_score += 1.5
     else:
-        return None
+        # Disordered W/F118 (+ optional G119): require strong canonical FR4 tail context (e.g. QGTQVTVS)
+        g_pos = j + (3 - fr4_missing_prefix)
+        if g_pos >= n or seq[g_pos] != "G" or max(h_fr4_ctx, l_fr4_ctx) < 5.5:
+            return None
+        heavy_score += (1.5 if h_fr4_ctx >= l_fr4_ctx else 0.3) + 1.5
+        light_score += (1.5 if l_fr4_ctx > h_fr4_ctx else 0.3) + 1.5
 
     heavy_score += h_fr4_ctx
     light_score += l_fr4_ctx
-
-    if fr4_seg[3] == "G":
-        heavy_score += 1.5
-        light_score += 1.5
 
     # FR1 around Cys23
     if not cys1_estimated and 0 <= c1 < n:
@@ -156,16 +170,19 @@ def _score_v_domain_candidate(
 
     # FR2 immediately following Trp41 (distinguish Heavy/VHH W[VIFYLM][RK]Q from Light W[YFLH][QKL][QK])
     fr2 = seq[w : min(n, w + 16)]
+    has_vh_lew = any(m in fr2 for m in ("LEW", "MGW", "VGW", "LGW", "IEW", "VEW"))
+    has_vhh_hallmark = any(m in fr2 for m in ("ERE", "QRE", "KERE", "EKE", "FER", "YER", "QRL"))
     if len(fr2) >= 4:
         if fr2[1] in ("V", "I", "F", "Y", "L", "M", "A") and fr2[2] in ("R", "K") and fr2[3] in ("Q", "K", "H", "R"):
             heavy_score += 4.5
-            if fr2[1] in ("F", "Y") and fr2[2] == "R":
+            # Only flag VHH from W[FY]R when canonical VH GLEW/MGW/VGW is absent (prevents misclassifying Fab VH!)
+            if fr2[1] in ("F", "Y") and fr2[2] == "R" and not has_vh_lew:
                 vhh_hint = True
         if fr2[1] in ("Y", "F", "L", "H") and fr2[2] in ("Q", "K", "L") and fr2[3] in ("Q", "K", "H", "R"):
             light_score += 4.5
-    if any(m in fr2 for m in ("LEW", "MGW", "VGW", "LGW", "IEW", "VEW")):
+    if has_vh_lew:
         heavy_score += 3.5
-    if any(m in fr2 for m in ("ERE", "QRE", "KERE", "EKE", "FER", "YER", "QRL")):
+    if has_vhh_hallmark:
         heavy_score += 4.5
         vhh_hint = True
     if any(m in fr2 for m in ("LLI", "KLL", "PKL", "PQA", "PGK", "PGQ", "VIY", "LIY", "IIY", "MIY")):
@@ -180,7 +197,6 @@ def _score_v_domain_candidate(
         heavy_score += 1.5
         light_score += 1.5
 
-    # Typical Cys104 - Trp41 spacing: Heavy ~55-58, Light ~51-54
     span_wc = c2 - w
     if 52 <= span_wc <= 61:
         heavy_score += 1.5
@@ -194,7 +210,6 @@ def _score_v_domain_candidate(
         if 10 <= span_cw <= 20:
             light_score += 1.0
 
-    # Typical Cys104 + 2 for Heavy (CAR / CAK / CTR / CAS)
     if c2 + 2 < n and seq[c2 + 1] in ("A", "T", "V", "S", "G") and seq[c2 + 2] in ("R", "K", "S", "T", "G", "H"):
         heavy_score += 1.5
 
@@ -215,6 +230,7 @@ def _score_v_domain_candidate(
         score=best_score,
         is_vhh=(best_type == "H" and vhh_hint),
         cys1_estimated=cys1_estimated,
+        fr4_missing_prefix=fr4_missing_prefix,
     )
 
 
@@ -226,20 +242,25 @@ def _find_v_domains(seq: str) -> list[_VDomainHit]:
 
     cys_pos = [i for i, ch in enumerate(seq) if ch == "C"]
     trp_pos = [i for i, ch in enumerate(seq) if ch == "W"]
-    fr4_set: set[int] = {
-        i
-        for i in range(n - 3)
-        if seq[i] in ("W", "F", "L", "V", "Y", "I", "H")
-        and seq[i + 1] == "G"
-        and seq[i + 3] in ("G", "A", "S")
-    }
-    # Also include strong downstream FR4 tails (e.g. QGTQVTVS) when W118/G119 is disordered in crystals
+    # Collect (first_present_fr4_idx, missing_prefix) candidates
+    fr4_candidates: dict[tuple[int, int], None] = {}
+    for i in range(n - 3):
+        if seq[i] in ("W", "F", "L", "V", "Y", "I", "H") and seq[i + 1] == "G" and seq[i + 3] in ("G", "A", "S"):
+            fr4_candidates[(i, 0)] = None
+
+    # Disordered FR4 starts (e.g. camelid VHH 7C8W ...HYDY|QGTQVTVS or 6X03 ...CAA|GQGTQVTVS):
+    # Anchor fr4 at the FIRST PRESENT FR4 residue so modeled CDR3 residues are never consumed into FR4!
     for pat in (_FR4_HEAVY_TAIL_RE, _FR4_LIGHT_TAIL_RE):
         for m in pat.finditer(seq):
-            j_est = m.start() - 2
-            if j_est >= 0 and j_est + 3 < n:
-                fr4_set.add(j_est)
-    fr4_pos = sorted(fr4_set)
+            ms = m.start()
+            if ms >= 2 and seq[ms - 2] in ("W", "F", "L", "V", "Y", "I", "H") and seq[ms - 1] == "G":
+                continue  # Already covered as intact (ms - 2, 0)
+            if ms >= 1 and seq[ms - 1] == "G":
+                fr4_candidates[(ms - 1, 1)] = None
+            else:
+                fr4_candidates[(ms, 2)] = None
+
+    fr4_pos = sorted(fr4_candidates.keys())
     if not trp_pos or not fr4_pos or not cys_pos:
         return []
 
@@ -252,14 +273,15 @@ def _find_v_domains(seq: str) -> list[_VDomainHit]:
                 for c2 in cys_pos:
                     if not (30 <= c2 - w <= 68):
                         continue
-                    for j in fr4_pos:
+                    for j, miss_pre in fr4_pos:
                         if not (2 <= j - c2 <= 50):
                             continue
-                        h = _score_v_domain_candidate(seq, c1, w, c2, j, cys1_estimated=False)
+                        h = _score_v_domain_candidate(
+                            seq, c1, w, c2, j, cys1_estimated=False, fr4_missing_prefix=miss_pre
+                        )
                         if h is not None:
                             hits.append(h)
 
-    # Secondary fallback for N-terminally truncated chains missing Cys23 (e.g. disordered 1..25)
     if not hits:
         for w in trp_pos:
             if w > 30:
@@ -267,10 +289,12 @@ def _find_v_domains(seq: str) -> list[_VDomainHit]:
             for c2 in cys_pos:
                 if not (30 <= c2 - w <= 68):
                     continue
-                for j in fr4_pos:
+                for j, miss_pre in fr4_pos:
                     if not (2 <= j - c2 <= 50):
                         continue
-                    h = _score_v_domain_candidate(seq, w - 14, w, c2, j, cys1_estimated=True)
+                    h = _score_v_domain_candidate(
+                        seq, w - 14, w, c2, j, cys1_estimated=True, fr4_missing_prefix=miss_pre
+                    )
                     if h is not None:
                         hits.append(h)
 
@@ -397,10 +421,12 @@ def _number_interval_imgt(lo: int, hi: int, start_num: int, end_num: int) -> dic
         return mapping
 
     extra = length - capacity
-    mid_left = start_num + (capacity // 2) - 1
-    left_count = mid_left - start_num + 1
-    ins_left = (extra + 1) // 2
-    ins_right = extra - ins_left
+    # Official IMGT rule: midpoint sits at (capacity + 1) // 2 (111 for 105..117);
+    # extra insertions alternate symmetrically between mid_left (111A..) and mid_left+1 (112B, 112A),
+    # assigning an odd extra insertion to the right side (112A / 112.1) per IMGT CDR3 chart.
+    mid_left = start_num + ((capacity + 1) // 2) - 1
+    ins_right = (extra + 1) // 2
+    ins_left = extra - ins_right
     mapping = {}
     idx = lo
     for num in range(start_num, mid_left + 1):
@@ -535,7 +561,7 @@ def _assign_domain_cdrs(
             idx_to_num[c2] = "104"
             idx_to_num.update(_number_interval_imgt(c2 + 1, j - 1, 105, 117))
             for idx in range(j, dom_end + 1):
-                idx_to_num[idx] = str(118 + (idx - j))
+                idx_to_num[idx] = str(118 + hit.fr4_missing_prefix + (idx - j))
         else:
             # Kabat / Chothia / North Heavy numbering anchors: Cys22, Trp36, Cys92, Trp103
             for idx in range(dom_start, min(c1, n)):
@@ -558,7 +584,7 @@ def _assign_domain_cdrs(
                 idx_to_num[c2 + 2] = "94"
             idx_to_num.update(_number_interval_kabat(c2 + 3, j - 1, 95, 102, 100))
             for idx in range(j, dom_end + 1):
-                idx_to_num[idx] = str(103 + (idx - j))
+                idx_to_num[idx] = str(103 + hit.fr4_missing_prefix + (idx - j))
     else:
         l2_start, kabat_l2_end = _find_light_l2_bounds(seq, w, c2)
         if scheme in ("kabat", "chothia"):
@@ -603,7 +629,7 @@ def _assign_domain_cdrs(
             idx_to_num[c2] = "104"
             idx_to_num.update(_number_interval_imgt(c2 + 1, j - 1, 105, 117))
             for idx in range(j, dom_end + 1):
-                idx_to_num[idx] = str(118 + (idx - j))
+                idx_to_num[idx] = str(118 + hit.fr4_missing_prefix + (idx - j))
         else:
             # Kabat / Chothia / North Light numbering anchors: Cys23, Trp35, Cys88, Phe98
             for idx in range(dom_start, min(c1, n)):
@@ -619,7 +645,7 @@ def _assign_domain_cdrs(
             idx_to_num[c2] = "88"
             idx_to_num.update(_number_interval_kabat(c2 + 1, j - 1, 89, 97, 95))
             for idx in range(j, dom_end + 1):
-                idx_to_num[idx] = str(98 + (idx - j))
+                idx_to_num[idx] = str(98 + hit.fr4_missing_prefix + (idx - j))
 
     loop_map: dict[ResidueKey, CDRLoop] = {}
     num_map: dict[ResidueKey, str] = {}
@@ -652,28 +678,43 @@ def annotate_antibody_chain(
     seq = "".join(structure.residue_one_letter(rk) for rk in residues)
 
     if pre_numbered:
-        if forced_type in ("H", "L", "VHH"):
+        hits = _find_v_domains(seq)
+        if forced_type in ("H", "L", "VHH", "scFv"):
             ctype = forced_type
         else:
-            # Classify chain type via sequence anchors even in pre-numbered mode
-            hits = _find_v_domains(seq)
             if not hits:
                 return None
-            ctype = "H" if hits[0].chain_type == "H" else "L"
-        ranges = _PRENUM_RANGES[scheme]["H" if ctype in ("H", "VHH") else "L"]
-        loop_map: dict[ResidueKey, CDRLoop] = {}
-        num_map: dict[ResidueKey, str] = {}
-        for rk in residues:
-            assigned: CDRLoop = "FR"
-            for loop_name, lo, hi in ranges:
-                if lo <= rk.res_id <= hi:
-                    assigned = loop_name
-                    break
-            loop_map[rk] = assigned
-            num_map[rk] = f"{rk.res_id}{rk.ins_code}"
+            if len(hits) >= 2 and {h.chain_type for h in hits} == {"H", "L"}:
+                ctype = "scFv"
+            elif hits[0].is_vhh:
+                ctype = "VHH"
+            else:
+                ctype = hits[0].chain_type
+
+        loop_map: dict[ResidueKey, CDRLoop] = {rk: "FR" for rk in residues}
+        num_map: dict[ResidueKey, str] = {rk: f"{rk.res_id}{rk.ins_code}" for rk in residues}
+        if ctype == "scFv" and len(hits) >= 2:
+            # Apply pre-numbered H/L ranges per detected domain boundary without altering PDB numbering
+            for d_i, h in enumerate(hits):
+                d_lo = max(0, h.cys1 - 22) if d_i == 0 else max(0, hits[d_i - 1].fr4 + 1)
+                d_hi = min(len(residues) - 1, h.fr4 + 11) if d_i == len(hits) - 1 else min(len(residues) - 1, hits[d_i + 1].cys1 - 1)
+                ranges = _PRENUM_RANGES[scheme][h.chain_type]
+                for idx in range(d_lo, d_hi + 1):
+                    rk = residues[idx]
+                    for loop_name, lo, hi in ranges:
+                        if lo <= rk.res_id <= hi:
+                            loop_map[rk] = loop_name
+                            break
+        else:
+            ranges = _PRENUM_RANGES[scheme]["H" if ctype in ("H", "VHH") else "L"]
+            for rk in residues:
+                for loop_name, lo, hi in ranges:
+                    if lo <= rk.res_id <= hi:
+                        loop_map[rk] = loop_name
+                        break
         return CDRAnnotation(
             chain_id=chain_id,
-            chain_type="H" if ctype in ("H", "VHH") else "L",
+            chain_type=ctype,  # type: ignore[arg-type]
             scheme=scheme,
             residue_to_loop=loop_map,
             residue_to_scheme_num=num_map,
@@ -695,7 +736,8 @@ def annotate_antibody_chain(
         return None
 
     combined_loops: dict[ResidueKey, CDRLoop] = {rk: "FR" for rk in residues}
-    combined_nums: dict[ResidueKey, str] = {rk: f"{rk.res_id}{rk.ins_code}" for rk in residues}
+    # Only populate residue_to_scheme_num for numbered V-domain residues (prevents duplicate numbers in constant domain)
+    combined_nums: dict[ResidueKey, str] = {}
 
     for hit in hits:
         eff_hit = hit
@@ -709,6 +751,7 @@ def annotate_antibody_chain(
                 hit.score,
                 hit.is_vhh,
                 hit.cys1_estimated,
+                hit.fr4_missing_prefix,
             )
         lmap, nmap = _assign_domain_cdrs(residues, seq, eff_hit, scheme)
         combined_loops.update(lmap)
@@ -769,6 +812,13 @@ def detect_antibody_antigen(
             )
         requested_ag = list(dict.fromkeys(antigen))
 
+    # Reject contradictory explicit chain assignments (e.g. heavy==light or antibody chain also in antigen)
+    if heavy is not None and light is not None and heavy == light:
+        raise ValueError(f"Heavy and light chain cannot be the same chain ({heavy!r}); omit --light for an scFv.")
+    overlap_ab_ag = ({heavy, light} - {None}) & set(requested_ag)
+    if overlap_ab_ag:
+        raise ValueError(f"Chain(s) {sorted(overlap_ab_ag)} cannot be assigned to both antibody and antigen.")
+
     if heavy is not None or light is not None:
         if heavy is not None:
             if heavy not in all_poly_set:
@@ -803,11 +853,10 @@ def detect_antibody_antigen(
         for ch in sorted(structure.protein_chains):
             if ch in requested_ag_set:
                 continue
-            # Always run sequence V-domain detection first to classify chain identity reliably
             seq_ann = annotate_antibody_chain(structure, ch, scheme=scheme, pre_numbered=False)
             if seq_ann is None:
                 continue
-            if pre_numbered and seq_ann.chain_type in ("H", "L", "VHH"):
+            if pre_numbered:
                 ann = annotate_antibody_chain(
                     structure,
                     ch,
@@ -831,29 +880,43 @@ def detect_antibody_antigen(
         target_ag = requested_ag if requested_ag else [c for c in all_poly if c not in all_ab_ids]
 
         if detected_h:
-            # Pair each heavy chain with its closest light chain and pick the Fab with most antigen contacts
+            # Pair each heavy chain with its closest light chain; if a VHH-flagged chain has strong VH-VL packing
+            # (>=20 contacts) with a Light chain, pair it and demote chain_type to conventional Fab 'H'!
             best_pair: tuple[CDRAnnotation, CDRAnnotation | None] | None = None
             best_score: tuple[int, int, int] = (-1, -1, -1)
             for ah in detected_h:
+                eff_h = ah
                 paired_l: CDRAnnotation | None = None
-                if detected_l and ah.chain_type != "VHH":
+                if detected_l:
                     cand_l = max(
                         detected_l,
                         key=lambda al: _chain_contact_count(structure, ah.chain_id, al.chain_id),
                     )
-                    if _chain_contact_count(structure, ah.chain_id, cand_l.chain_id) > 0:
+                    hl_contacts = _chain_contact_count(structure, ah.chain_id, cand_l.chain_id)
+                    if ah.chain_type != "VHH" and hl_contacts > 0:
                         paired_l = cand_l
-                h_contacts = sum(_chain_contact_count(structure, ah.chain_id, ag) for ag in target_ag)
+                    elif ah.chain_type == "VHH" and hl_contacts >= 20:
+                        paired_l = cand_l
+                        eff_h = CDRAnnotation(
+                            chain_id=ah.chain_id,
+                            chain_type="H",
+                            scheme=ah.scheme,
+                            residue_to_loop=ah.residue_to_loop,
+                            residue_to_scheme_num=ah.residue_to_scheme_num,
+                            ordered_residues=ah.ordered_residues,
+                            method=ah.method,
+                        )
+                h_contacts = sum(_chain_contact_count(structure, eff_h.chain_id, ag) for ag in target_ag)
                 l_contacts = (
                     sum(_chain_contact_count(structure, paired_l.chain_id, ag) for ag in target_ag)
                     if paired_l is not None
                     else 0
                 )
                 total_contacts = h_contacts + l_contacts
-                score = (1 if total_contacts > 0 else 0, total_contacts, 1 if ah.chain_id == "H" else 0)
+                score = (1 if total_contacts > 0 else 0, total_contacts, 1 if eff_h.chain_id == "H" else 0)
                 if score > best_score:
                     best_score = score
-                    best_pair = (ah, paired_l)
+                    best_pair = (eff_h, paired_l)
 
             assert best_pair is not None
             annotations.append(best_pair[0])

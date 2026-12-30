@@ -545,20 +545,87 @@ def _open_text(path: Path) -> io.StringIO:
     return io.StringIO(path.read_text(encoding="utf-8", errors="replace"))
 
 
-def _infer_element_from_atom_name(atom_name: str, res_name: str, is_hetero: bool) -> str:
-    """Safely infer element symbol from PDB atom name without turning protein CA into Calcium."""
+_CCD_ELEM_CACHE: dict[str, dict[str, str]] = {}
+
+_COVALENT_RADII: dict[str, float] = {
+    "H": 0.31,
+    "D": 0.31,
+    "T": 0.31,
+    "B": 0.84,
+    "C": 0.76,
+    "N": 0.71,
+    "O": 0.66,
+    "F": 0.57,
+    "SI": 1.11,
+    "P": 1.07,
+    "S": 1.05,
+    "CL": 1.02,
+    "AS": 1.19,
+    "SE": 1.20,
+    "BR": 1.20,
+    "I": 1.39,
+}
+
+
+def _ccd_atom_element(res_name: str, atom_name: str) -> str | None:
+    """Look up the authoritative element for (res_name, atom_name) from Biotite's CCD."""
+    rn = res_name.strip().upper()
+    an = atom_name.strip().upper()
+    if not rn or not an:
+        return None
+    tbl = _CCD_ELEM_CACHE.get(rn)
+    if tbl is None:
+        tbl = {}
+        try:
+            ccd = info.residue(rn)
+            for a_n, el in zip(ccd.atom_name, ccd.element, strict=True):
+                tbl[str(a_n).strip().upper()] = str(el).strip().upper()
+        except Exception:
+            pass
+        _CCD_ELEM_CACHE[rn] = tbl
+    return tbl.get(an)
+
+
+def _infer_element_from_atom_name(
+    atom_name: str,
+    res_name: str,
+    is_hetero: bool,
+    *,
+    raw_pdb_name: str | None = None,
+) -> str:
+    """Safely infer element symbol using CCD lookup, PDB column alignment, and safe heuristics."""
     an = atom_name.strip().upper()
     rn = res_name.strip().upper()
     if not an:
         return "C"
-    # If HETATM residue name itself is a known 2-letter metal/halide matching atom name (e.g. CA, ZN, MG, CL, BR, FE, NA, SE)
+
+    # 1. Exact CCD lookup prevents turning Heme 'NA' -> Sodium or Glutathione 'CO' -> Cobalt
+    ccd_el = _ccd_atom_element(rn, an)
+    if ccd_el:
+        return ccd_el
+
+    # 2. Monoatomic / matching HETATM metal or halide residue name (e.g. CA, ZN, MG, NA, CL, BR, FE)
     if is_hetero and rn in (METAL_ELEMENTS | {"CL", "BR", "SE"}) and an.startswith(rn):
         return rn
-    if is_hetero and an in ("CL", "BR", "ZN", "MG", "FE", "MN", "CU", "CO", "NI", "NA", "SE", "SI"):
-        return an
+
+    # 3. Respect standard PDB 4-char column alignment when available:
+    #    Cols 13-14 (raw[:2]): 2-letter elements are left-justified ('FE  ', 'NA  ', 'CL  '),
+    #    while 1-letter elements start at col 14 with a leading space (' CA ', ' NA ', ' CO ').
+    if raw_pdb_name is not None and len(raw_pdb_name) >= 2:
+        c13, c14 = raw_pdb_name[0], raw_pdb_name[1]
+        if c13 == " " and c14.isalpha():
+            c14u = c14.upper()
+            if c14u in ("C", "N", "O", "S", "P", "F", "H", "D", "B", "I", "K", "V", "W"):
+                return c14u
+        elif c13.isalpha() and c14.isalpha():
+            pair = (c13 + c14).upper()
+            if is_hetero and pair in (METAL_ELEMENTS | {"CL", "BR", "SE", "SI"}):
+                return pair
+
     an_nodigit = an.lstrip("0123456789")
-    if is_hetero and len(an_nodigit) >= 2 and an_nodigit[:2] in ("CL", "BR", "SE", "FE", "ZN", "MG", "MN", "CU", "NA"):
-        # Avoid turning organic carbon names like C1/C2 or CB/CG into metals
+    if is_hetero and an in ("CL", "BR", "ZN", "MG", "FE", "MN", "CU", "NI", "SE", "SI"):
+        return an
+    if is_hetero and len(an_nodigit) >= 2 and an_nodigit[:2] in ("CL", "BR", "SE", "FE", "ZN", "MG", "MN", "CU"):
         return an_nodigit[:2]
     if an_nodigit:
         c0 = an_nodigit[0]
@@ -568,21 +635,25 @@ def _infer_element_from_atom_name(atom_name: str, res_name: str, is_hetero: bool
 
 
 def _ensure_pdb_elements(pdb_text: str) -> str:
-    """Fill missing PDB element columns (77-78) before Biotite 2.0 parsing to avoid NumPy 2.6 read-only error."""
+    """Fill missing PDB element columns (77-78) and optional occ/B columns before Biotite 2.0 parsing."""
     out_lines: list[str] = []
     changed = False
     for line in pdb_text.splitlines():
         if line.startswith(("ATOM  ", "HETATM")):
+            need_occ = len(line) < 60 or not line[54:60].strip()
+            need_bf = len(line) < 66 or not line[60:66].strip()
             el_col = line[76:78].strip()
-            if not el_col:
+            if need_occ or need_bf or not el_col:
                 changed = True
                 is_het = line.startswith("HETATM")
-                an = line[12:16] if len(line) >= 16 else "C"
+                raw_an = line[12:16] if len(line) >= 16 else " C  "
                 rn = line[17:20] if len(line) >= 20 else ""
-                el = _infer_element_from_atom_name(an, rn, is_het)
-                padded = line[:76].ljust(76)
+                base = line.ljust(78)
+                occ_s = "  1.00" if need_occ else base[54:60]
+                bf_s = "  0.00" if need_bf else base[60:66]
+                el_s = f"{_infer_element_from_atom_name(raw_an, rn, is_het, raw_pdb_name=raw_an):>2s}" if not el_col else base[76:78]
                 tail = line[78:] if len(line) > 78 else ""
-                line = f"{padded}{el:>2s}{tail}"
+                line = f"{base[:54]}{occ_s}{bf_s}{base[66:76]}{el_s}{tail}"
         out_lines.append(line)
     return "\n".join(out_lines) + "\n" if changed else pdb_text
 
@@ -654,13 +725,23 @@ def _resolve_consistent_altlocs(
     atom_names = np.char.strip(atoms.atom_name.astype(str))
     res_names = np.char.strip(atoms.res_name.astype(str))
 
+    # First detect which (chain, res_id, ins_code) sites carry ANY non-blank altloc_id so mixed
+    # ATOM/HETATM microheterogeneity (e.g. ATOM SER A + HETATM SEP B, or MET A + MSE B) is resolved together,
+    # while non-altloc HETATM ligands sharing a res_id with a polymer residue remain separate.
+    pos_has_alt: set[tuple[str, int, str]] = set()
+    for idx in range(len(atoms)):
+        if str(altlocs[idx]) not in blank_vals:
+            pos_has_alt.add((str(chains[idx]), int(res_ids[idx]), str(ins_codes[idx])))
+
     slot_to_indices: dict[tuple[str, int, str, bool], list[int]] = {}
     for idx in range(len(atoms)):
-        slot = (str(chains[idx]), int(res_ids[idx]), str(ins_codes[idx]), bool(heteros[idx]))
+        pos_key = (str(chains[idx]), int(res_ids[idx]), str(ins_codes[idx]))
+        slot = (*pos_key, False if pos_key in pos_has_alt else bool(heteros[idx]))
         slot_to_indices.setdefault(slot, []).append(idx)
 
     keep_indices: list[int] = []
     rename_overrides: dict[int, str] = {}
+    hetero_overrides: dict[int, bool] = {}
     n_mixed_slots = 0
 
     for _slot, idxs in slot_to_indices.items():
@@ -683,16 +764,16 @@ def _resolve_consistent_altlocs(
                     best_score = score
                     chosen = alt
 
-        chosen_res_names = [str(res_names[i]) for i in idxs if str(altlocs[i]) == chosen]
-        chosen_rn = chosen_res_names[0] if chosen_res_names else str(res_names[idxs[0]])
+        chosen_idxs = [i for i in idxs if str(altlocs[i]) == chosen]
+        chosen_rn = str(res_names[chosen_idxs[0]]) if chosen_idxs else str(res_names[idxs[0]])
+        chosen_het = bool(heteros[chosen_idxs[0]]) if chosen_idxs else bool(heteros[idxs[0]])
 
         seen_names: set[str] = set()
-        for i in idxs:
-            if str(altlocs[i]) == chosen:
-                an = str(atom_names[i])
-                if an not in seen_names:
-                    seen_names.add(an)
-                    keep_indices.append(i)
+        for i in chosen_idxs:
+            an = str(atom_names[i])
+            if an not in seen_names:
+                seen_names.add(an)
+                keep_indices.append(i)
         for i in idxs:
             if str(altlocs[i]) in blank_vals:
                 an = str(atom_names[i])
@@ -701,17 +782,25 @@ def _resolve_consistent_altlocs(
                     keep_indices.append(i)
                     if str(res_names[i]) != chosen_rn:
                         rename_overrides[i] = chosen_rn
+                    if bool(heteros[i]) != chosen_het:
+                        hetero_overrides[i] = chosen_het
 
     keep_indices.sort()
     out = atoms[np.asarray(keep_indices, dtype=np.int64)].copy()
-    if rename_overrides:
+    if rename_overrides or hetero_overrides:
         old_to_new = {old_i: new_i for new_i, old_i in enumerate(keep_indices)}
-        rn_arr = out.res_name.astype(str)
-        max_len = max(len(x) for x in list(rn_arr) + list(rename_overrides.values()))
-        rn_arr = rn_arr.astype(f"U{max_len}")
-        for old_i, new_rn in rename_overrides.items():
-            rn_arr[old_to_new[old_i]] = new_rn
-        out.res_name = rn_arr
+        if rename_overrides:
+            rn_arr = out.res_name.astype(str)
+            max_len = max(len(x) for x in list(rn_arr) + list(rename_overrides.values()))
+            rn_arr = rn_arr.astype(f"U{max_len}")
+            for old_i, new_rn in rename_overrides.items():
+                rn_arr[old_to_new[old_i]] = new_rn
+            out.res_name = rn_arr
+        if hetero_overrides:
+            het_arr = out.hetero.copy()
+            for old_i, new_h in hetero_overrides.items():
+                het_arr[old_to_new[old_i]] = new_h
+            out.hetero = het_arr
     if n_mixed_slots:
         notes.append(f"Resolved alternate conformers consistently across {n_mixed_slots} residue slot(s).")
     return out, notes
@@ -769,6 +858,7 @@ def _parse_cif_struct_conn(
     atom_rns = np.char.strip(atoms.res_name.astype(str))
     coords = atoms.coord
 
+    is_assembly = orig_to_copies is not None and any(len(v) > 1 for v in orig_to_copies.values())
     links: list[ExplicitLink] = []
     seen: set[tuple[str, int, int]] = set()
     for idx in range(n):
@@ -777,12 +867,15 @@ def _parse_cif_struct_conn(
             continue
         sym1 = str(s1[idx]).strip()
         sym2 = str(s2[idx]).strip()
-        if sym1 not in ("", ".", "?", "1_555") or sym2 not in ("", ".", "?", "1_555"):
+        if not is_assembly and (sym1 not in ("", ".", "?", "1_555") or sym2 not in ("", ".", "?", "1_555")):
             if sym1 != sym2:
                 continue
+        r1_s = str(r1[idx]).strip()
+        r2_s = str(r2[idx]).strip()
+        # In label-field mode (use_author_fields=False), Biotite assigns nonpolymer res_id=1 where label_seq_id is '.'/'?'
         try:
-            res1 = int(str(r1[idx]).strip())
-            res2 = int(str(r2[idx]).strip())
+            res1 = 1 if (not use_author_fields and r1_s in ("", ".", "?")) else int(r1_s)
+            res2 = 1 if (not use_author_fields and r2_s in ("", ".", "?")) else int(r2_s)
         except ValueError:
             continue
         ic1 = "" if str(i1[idx]).strip() in ("", ".", "?") else str(i1[idx]).strip()
@@ -798,30 +891,33 @@ def _parse_cif_struct_conn(
 
         c1_copies = (orig_to_copies or {}).get(ch1_orig, [ch1_orig])
         c2_copies = (orig_to_copies or {}).get(ch2_orig, [ch2_orig])
-        # Match corresponding copy indices (0 with 0, 1 with 1, ...)
-        for copy_i in range(min(len(c1_copies), len(c2_copies))):
-            idx1 = atom_lookup.get((c1_copies[copy_i], res1, ic1, an1))
-            idx2 = atom_lookup.get((c2_copies[copy_i], res2, ic2, an2))
-            if idx1 is None or idx2 is None or idx1 == idx2:
+        # Check all copy combinations (handles reordered assembly operators, symmetry-axis metals, and inter-copy disulfides);
+        # physical distance cutoff dist <= max_d filters strictly to genuine bonded copy pairs.
+        for c1_copy in c1_copies:
+            idx1 = atom_lookup.get((c1_copy, res1, ic1, an1))
+            if idx1 is None:
                 continue
-            # Validate residue name & altloc identity (never transfer discarded altloc A link to B!)
             if rn1 and rn1 not in (".", "?") and str(atom_rns[idx1]).upper() != rn1:
-                continue
-            if rn2 and rn2 not in (".", "?") and str(atom_rns[idx2]).upper() != rn2:
                 continue
             if al1 and str(atom_alts[idx1]) not in ("", ".", "?", al1):
                 continue
-            if al2 and str(atom_alts[idx2]) not in ("", ".", "?", al2):
-                continue
-            dist = float(np.linalg.norm(coords[idx1] - coords[idx2]))
-            max_d = 3.4 if ct == "metalc" else 2.65
-            if dist > max_d:
-                continue
-            lo, hi = (idx1, idx2) if idx1 < idx2 else (idx2, idx1)
-            sig = (ct, lo, hi)
-            if sig not in seen:
-                seen.add(sig)
-                links.append(ExplicitLink(conn_type=ct, atom_i=lo, atom_j=hi))  # type: ignore[arg-type]
+            for c2_copy in c2_copies:
+                idx2 = atom_lookup.get((c2_copy, res2, ic2, an2))
+                if idx2 is None or idx1 == idx2:
+                    continue
+                if rn2 and rn2 not in (".", "?") and str(atom_rns[idx2]).upper() != rn2:
+                    continue
+                if al2 and str(atom_alts[idx2]) not in ("", ".", "?", al2):
+                    continue
+                dist = float(np.linalg.norm(coords[idx1] - coords[idx2]))
+                max_d = 3.4 if ct == "metalc" else 2.65
+                if dist > max_d:
+                    continue
+                lo, hi = (idx1, idx2) if idx1 < idx2 else (idx2, idx1)
+                sig = (ct, lo, hi)
+                if sig not in seen:
+                    seen.add(sig)
+                    links.append(ExplicitLink(conn_type=ct, atom_i=lo, atom_j=hi))  # type: ignore[arg-type]
     return links
 
 
@@ -831,20 +927,19 @@ def _parse_pdb_links_and_conect(
     atom_lookup: dict[tuple[str, int, str, str], int],
     orig_to_copies: dict[str, list[str]] | None = None,
 ) -> tuple[list[ExplicitLink], list[tuple[int, int]]]:
-    """Parse PDB LINK, SSBOND, and CONECT records with metal, altloc, and distance validation."""
+    """Parse PDB LINK, SSBOND, and CONECT records with metal, altloc, assembly, and distance validation."""
     has_alt = "altloc_id" in atoms.get_annotation_categories()
     atom_alts = np.char.strip(atoms.altloc_id.astype(str)) if has_alt else np.full(len(atoms), "", dtype=object)
     atom_rns = np.char.strip(atoms.res_name.astype(str))
     elems = np.char.upper(atoms.element.astype(str))
     coords = atoms.coord
+    is_assembly = orig_to_copies is not None and any(len(v) > 1 for v in orig_to_copies.values())
 
-    # Map PDB atom serial numbers (only unambiguous when assembly did not duplicate serials)
-    serial_to_idx: dict[int, int] = {}
-    if "atom_id" in atoms.get_annotation_categories() and not any(
-        len(v) > 1 for v in (orig_to_copies or {}).values()
-    ):
+    # Map PDB atom serial numbers to all copy atom indices (works cleanly for both ASU and expanded assemblies!)
+    serial_to_indices: dict[int, list[int]] = {}
+    if "atom_id" in atoms.get_annotation_categories():
         for i, sid in enumerate(atoms.atom_id):
-            serial_to_idx.setdefault(int(sid), i)
+            serial_to_indices.setdefault(int(sid), []).append(i)
 
     links: list[ExplicitLink] = []
     conect_pairs: list[tuple[int, int]] = []
@@ -856,7 +951,7 @@ def _parse_pdb_links_and_conect(
         if rec == "SSBOND" and len(line) >= 35:
             sym1 = line[59:65].strip() if len(line) >= 65 else ""
             sym2 = line[66:72].strip() if len(line) >= 72 else ""
-            if sym1 and sym2 and sym1 != sym2:
+            if not is_assembly and sym1 and sym2 and sym1 != sym2:
                 continue
             try:
                 c1 = line[15].strip()
@@ -869,19 +964,21 @@ def _parse_pdb_links_and_conect(
                 continue
             c1_copies = (orig_to_copies or {}).get(c1, [c1])
             c2_copies = (orig_to_copies or {}).get(c2, [c2])
-            for copy_i in range(min(len(c1_copies), len(c2_copies))):
-                idx1 = atom_lookup.get((c1_copies[copy_i], r1, ic1, "SG"))
-                idx2 = atom_lookup.get((c2_copies[copy_i], r2, ic2, "SG"))
-                if idx1 is not None and idx2 is not None and idx1 != idx2:
-                    if float(np.linalg.norm(coords[idx1] - coords[idx2])) <= 2.65:
+            for c1_copy in c1_copies:
+                idx1 = atom_lookup.get((c1_copy, r1, ic1, "SG"))
+                if idx1 is None:
+                    continue
+                for c2_copy in c2_copies:
+                    idx2 = atom_lookup.get((c2_copy, r2, ic2, "SG"))
+                    if idx2 is not None and idx1 != idx2 and float(np.linalg.norm(coords[idx1] - coords[idx2])) <= 2.65:
                         lo, hi = (idx1, idx2) if idx1 < idx2 else (idx2, idx1)
                         if ("disulf", lo, hi) not in seen_links:
                             seen_links.add(("disulf", lo, hi))
                             links.append(ExplicitLink("disulf", lo, hi))
-        elif rec == "LINK" and len(line) >= 57:
+        elif rec == "LINK" and len(line) >= 56:
             sym1 = line[59:65].strip() if len(line) >= 65 else ""
             sym2 = line[66:72].strip() if len(line) >= 72 else ""
-            if sym1 and sym2 and sym1 != sym2:
+            if not is_assembly and sym1 and sym2 and sym1 != sym2:
                 continue
             try:
                 a1 = line[12:16].strip()
@@ -895,41 +992,44 @@ def _parse_pdb_links_and_conect(
                 rn2 = line[47:50].strip().upper()
                 c2 = line[51].strip()
                 r2 = int(line[52:56].strip())
-                ic2 = line[56].strip()
+                ic2 = line[56].strip() if len(line) > 56 else ""
             except ValueError:
                 continue
             c1_copies = (orig_to_copies or {}).get(c1, [c1])
             c2_copies = (orig_to_copies or {}).get(c2, [c2])
-            for copy_i in range(min(len(c1_copies), len(c2_copies))):
-                idx1 = atom_lookup.get((c1_copies[copy_i], r1, ic1, a1))
-                idx2 = atom_lookup.get((c2_copies[copy_i], r2, ic2, a2))
-                if idx1 is None or idx2 is None or idx1 == idx2:
+            for c1_copy in c1_copies:
+                idx1 = atom_lookup.get((c1_copy, r1, ic1, a1))
+                if idx1 is None:
                     continue
                 if rn1 and str(atom_rns[idx1]).upper() != rn1:
                     continue
-                if rn2 and str(atom_rns[idx2]).upper() != rn2:
-                    continue
                 if al1 and str(atom_alts[idx1]) not in ("", ".", "?", al1):
                     continue
-                if al2 and str(atom_alts[idx2]) not in ("", ".", "?", al2):
-                    continue
-                el1, el2 = str(elems[idx1]), str(elems[idx2])
-                if el1 in METAL_ELEMENTS or el2 in METAL_ELEMENTS:
-                    ct: Literal["covale", "disulf", "metalc"] = "metalc"
-                    max_d = 3.4
-                elif el1 == "S" and el2 == "S":
-                    ct = "disulf"
-                    max_d = 2.65
-                else:
-                    ct = "covale"
-                    max_d = 2.65
-                if float(np.linalg.norm(coords[idx1] - coords[idx2])) > max_d:
-                    continue
-                lo, hi = (idx1, idx2) if idx1 < idx2 else (idx2, idx1)
-                if (ct, lo, hi) not in seen_links:
-                    seen_links.add((ct, lo, hi))
-                    links.append(ExplicitLink(ct, lo, hi))
-        elif rec == "CONECT" and serial_to_idx:
+                for c2_copy in c2_copies:
+                    idx2 = atom_lookup.get((c2_copy, r2, ic2, a2))
+                    if idx2 is None or idx1 == idx2:
+                        continue
+                    if rn2 and str(atom_rns[idx2]).upper() != rn2:
+                        continue
+                    if al2 and str(atom_alts[idx2]) not in ("", ".", "?", al2):
+                        continue
+                    el1, el2 = str(elems[idx1]), str(elems[idx2])
+                    if el1 in METAL_ELEMENTS or el2 in METAL_ELEMENTS:
+                        ct: Literal["covale", "disulf", "metalc"] = "metalc"
+                        max_d = 3.4
+                    elif el1 == "S" and el2 == "S":
+                        ct = "disulf"
+                        max_d = 2.65
+                    else:
+                        ct = "covale"
+                        max_d = 2.65
+                    if float(np.linalg.norm(coords[idx1] - coords[idx2])) > max_d:
+                        continue
+                    lo, hi = (idx1, idx2) if idx1 < idx2 else (idx2, idx1)
+                    if (ct, lo, hi) not in seen_links:
+                        seen_links.add((ct, lo, hi))
+                        links.append(ExplicitLink(ct, lo, hi))
+        elif rec == "CONECT" and serial_to_indices:
             fields = [line[6:11], line[11:16], line[16:21], line[21:26], line[26:31]]
             nums = []
             for f in fields:
@@ -939,12 +1039,16 @@ def _parse_pdb_links_and_conect(
                         nums.append(int(f))
                     except ValueError:
                         pass
-            if len(nums) >= 2 and nums[0] in serial_to_idx:
-                i0 = serial_to_idx[nums[0]]
-                for nb_s in nums[1:]:
-                    if nb_s in serial_to_idx:
-                        j0 = serial_to_idx[nb_s]
-                        if i0 != j0:
+            if len(nums) >= 2 and nums[0] in serial_to_indices:
+                for i0 in serial_to_indices[nums[0]]:
+                    for nb_s in nums[1:]:
+                        for j0 in serial_to_indices.get(nb_s, ()):
+                            if i0 == j0:
+                                continue
+                            el1, el2 = str(elems[i0]), str(elems[j0])
+                            max_d = 3.4 if (el1 in METAL_ELEMENTS or el2 in METAL_ELEMENTS) else 2.65
+                            if float(np.linalg.norm(coords[i0] - coords[j0])) > max_d:
+                                continue
                             lo, hi = (i0, j0) if i0 < j0 else (j0, i0)
                             if (lo, hi) not in seen_conect:
                                 seen_conect.add((lo, hi))
@@ -1020,6 +1124,7 @@ def _load_external_ligand_atoms(
     arr.set_annotation("b_factor", np.zeros(n, dtype=float))
     arr.set_annotation("charge", charges)
     arr.set_annotation("atom_id", np.arange(1, n + 1, dtype=int))
+    arr.set_annotation("altloc_id", np.full(n, "", dtype="U1"))
 
     # Kekulize a copy so aromatic rings keep alternating DOUBLE/SINGLE bond orders
     kek_mol = Chem.Mol(mol)
@@ -1117,10 +1222,16 @@ def _infer_missing_nonpoly_bonds(
             bonded_atoms.add(j)
 
     elems = np.char.upper(atoms.element.astype(str))
+    atom_names = np.char.strip(atoms.atom_name.astype(str))
     coords = atoms.coord
     new_edges: list[tuple[int, int]] = []
 
-    # 1. Intra-residue fallback for unbonded non-CCD or partially-matched HETATM residues (excluding external SDF)
+    def _cov_cutoff(ei: str, ej: str) -> float:
+        ri = _COVALENT_RADII.get(ei, 0.77)
+        rj = _COVALENT_RADII.get(ej, 0.77)
+        return ri + rj + 0.35
+
+    # 1. Intra-residue fallback for unbonded or partially-connected HETATM/non-CCD residues (excluding external SDF)
     for rk in residue_keys:
         if rk == external_key or rk.res_name.upper() in WATER_NAMES:
             continue
@@ -1128,23 +1239,43 @@ def _infer_missing_nonpoly_bonds(
         heavy = [int(i) for i in idxs if str(elems[i]) not in _HYDROGEN_ELEMENTS]
         if len(heavy) <= 1:
             continue
-        unbonded = {i for i in heavy if i not in bonded_atoms}
-        if not unbonded:
-            continue
-        # Only infer intra-residue bonds on HETATM / non-standard residues (avoid gluing mangled polymer stubs)
         if not bool(np.all(atoms.hetero[idxs])) and rk.res_name.upper() in (STANDARD_AA | STANDARD_NA):
             continue
+        heavy_set = set(heavy)
+        # Find connected components among heavy atoms inside this residue
+        local_adj: dict[int, list[int]] = {i: [] for i in heavy}
+        for lo, hi in existing:
+            if lo in heavy_set and hi in heavy_set:
+                local_adj[lo].append(hi)
+                local_adj[hi].append(lo)
+        comp_id: dict[int, int] = {}
+        cid = 0
+        for h in heavy:
+            if h in comp_id:
+                continue
+            q = [h]
+            comp_id[h] = cid
+            while q:
+                u = q.pop()
+                for v in local_adj[u]:
+                    if v not in comp_id:
+                        comp_id[v] = cid
+                        q.append(v)
+            cid += 1
+        if cid <= 1:
+            continue  # Already a single connected heavy-atom component
+
         h_arr = np.asarray(heavy, dtype=np.int64)
         tree = cKDTree(coords[h_arr])
-        for pi, pj in tree.query_pairs(r=2.15):
+        for pi, pj in tree.query_pairs(r=2.55):
             ai, aj = int(h_arr[pi]), int(h_arr[pj])
-            if ai not in unbonded and aj not in unbonded:
+            # Connect unbonded atoms or disconnected intra-residue fragments within covalent cutoff
+            if ai in bonded_atoms and aj in bonded_atoms and comp_id[ai] == comp_id[aj]:
                 continue
             ei, ej = str(elems[ai]), str(elems[aj])
             if ei in METAL_ELEMENTS or ej in METAL_ELEMENTS:
                 continue
-            cutoff = 2.15 if (ei == "S" and ej == "S") else (1.92 if ("S" in (ei, ej) or "P" in (ei, ej) or "CL" in (ei, ej) or "BR" in (ei, ej)) else 1.72)
-            if float(np.linalg.norm(coords[ai] - coords[aj])) <= cutoff:
+            if float(np.linalg.norm(coords[ai] - coords[aj])) <= _cov_cutoff(ei, ej):
                 lo, hi = (ai, aj) if ai < aj else (aj, ai)
                 if (lo, hi) not in existing:
                     existing.add((lo, hi))
@@ -1152,10 +1283,13 @@ def _infer_missing_nonpoly_bonds(
 
     # 2. Inter-residue covalent links between non-polymer non-water non-metal residues (glycans/hetero-peptides)
     het_heavy: list[int] = []
+    cap_candidates: list[ResidueKey] = []
     for rk in residue_keys:
         if rk == external_key or rk.res_name.upper() in WATER_NAMES:
             continue
         idxs = residue_to_indices[rk]
+        if rk.res_name.upper() in POLYMER_CAP_NAMES:
+            cap_candidates.append(rk)
         if not bool(np.all(atoms.hetero[idxs])):
             continue
         for i in idxs:
@@ -1166,7 +1300,7 @@ def _infer_missing_nonpoly_bonds(
     if len(het_heavy) > 1:
         h_arr = np.asarray(het_heavy, dtype=np.int64)
         tree = cKDTree(coords[h_arr])
-        for pi, pj in tree.query_pairs(r=2.20):
+        for pi, pj in tree.query_pairs(r=2.25):
             ai, aj = int(h_arr[pi]), int(h_arr[pj])
             ra, rb = atom_to_residue[ai], atom_to_residue[aj]
             if ra == rb:
@@ -1174,7 +1308,6 @@ def _infer_missing_nonpoly_bonds(
             lo, hi = (ai, aj) if ai < aj else (aj, ai)
             if (lo, hi) in existing or (lo, hi) in explicit_metal_pairs:
                 continue
-            # Never fuse a ligand containing a metal (e.g. HEM) to a coordinated O2/CO/water via geometry
             if any(str(elems[k]) in METAL_ELEMENTS for k in residue_to_indices[ra]) or any(
                 str(elems[k]) in METAL_ELEMENTS for k in residue_to_indices[rb]
             ):
@@ -1184,6 +1317,39 @@ def _infer_missing_nonpoly_bonds(
             if float(np.linalg.norm(coords[ai] - coords[aj])) <= cutoff:
                 existing.add((lo, hi))
                 new_edges.append((lo, hi))
+
+    # 3. Same-chain polymer terminal cap peptide bonds (ACE/FOR C -- polymer N, or polymer C -- NME/NH2/NMA N)
+    if cap_candidates:
+        poly_c_n_by_chain: dict[str, list[tuple[int, str, ResidueKey]]] = {}
+        for rk in residue_keys:
+            if rk == external_key or rk.res_name.upper() in WATER_NAMES or rk.res_name.upper() in POLYMER_CAP_NAMES:
+                continue
+            idxs = residue_to_indices[rk]
+            if bool(np.all(atoms.hetero[idxs])) and rk.res_name.upper() not in (STANDARD_AA | set(MODIFIED_AA_PARENT)):
+                continue
+            for i in idxs:
+                an = str(atom_names[int(i)])
+                if an in ("N", "C"):
+                    poly_c_n_by_chain.setdefault(rk.chain_id, []).append((int(i), an, rk))
+        for cap_rk in cap_candidates:
+            cap_idxs = residue_to_indices[cap_rk]
+            targets = poly_c_n_by_chain.get(cap_rk.chain_id, [])
+            if not targets:
+                continue
+            for ci in cap_idxs:
+                ci = int(ci)
+                c_an = str(atom_names[ci])
+                if c_an not in ("C", "N"):
+                    continue
+                want_an = "N" if c_an == "C" else "C"
+                for pi, p_an, _prk in targets:
+                    if p_an != want_an:
+                        continue
+                    if float(np.linalg.norm(coords[ci] - coords[pi])) <= 1.65:
+                        lo, hi = (ci, pi) if ci < pi else (pi, ci)
+                        if (lo, hi) not in existing:
+                            existing.add((lo, hi))
+                            new_edges.append((lo, hi))
 
     return new_edges
 
@@ -1198,25 +1364,29 @@ def _classify_polymers(
 ) -> tuple[set[ResidueKey], set[ResidueKey], set[ResidueKey]]:
     """Classify protein polymer residues, nucleic polymer residues, and terminal caps cleanly.
 
-    Uses both standard polymer annotations and covalent backbone connectivity so:
-    - Modified HETATM nucleotides (PSU, 5MC, 7MG, ...) linked into an RNA/DNA chain are included.
-    - Modified HETATM amino acids (MSE, SEP, TPO, ...) linked into a protein chain are included.
-    - Free monomeric HETATM PTR/SEP/TPO ligands (not bonded to a polymer chain) stay ligands.
-    - Terminal caps (ACE, NME, NH2) covalently attached to a polymer chain are flagged as caps.
+    Propagates strictly along peptide (C-N) and phosphodiester (O3'-P) backbone bonds so
+    side-chain-attached covalent AA/peptide inhibitors and inter-chain disulfides stay ligands.
     """
     prot_res: set[ResidueKey] = set()
     na_res: set[ResidueKey] = set()
     cap_res: set[ResidueKey] = set()
 
-    # Build inter-residue covalent adjacency (excluding metal coordination)
-    res_adj: dict[ResidueKey, set[ResidueKey]] = {rk: set() for rk in residue_keys}
+    atom_names = np.char.strip(atoms.atom_name.astype(str))
+    pep_adj: dict[ResidueKey, set[ResidueKey]] = {rk: set() for rk in residue_keys}
+    na_adj: dict[ResidueKey, set[ResidueKey]] = {rk: set() for rk in residue_keys}
     for b in bond_records:
         if b.kind == "metal":
             continue
         ra, rb = atom_to_residue[b.atom_i], atom_to_residue[b.atom_j]
-        if ra != rb:
-            res_adj[ra].add(rb)
-            res_adj[rb].add(ra)
+        if ra == rb:
+            continue
+        an_pair = {str(atom_names[b.atom_i]), str(atom_names[b.atom_j])}
+        if an_pair == {"C", "N"}:
+            pep_adj[ra].add(rb)
+            pep_adj[rb].add(ra)
+        elif an_pair in ({"O3'", "P"}, {"O3*", "P"}):
+            na_adj[ra].add(rb)
+            na_adj[rb].add(ra)
 
     # Pass 1: seed clear ATOM polymer residues (standard AA / NA or backbone-bearing non-hetero)
     for rk in residue_keys:
@@ -1232,7 +1402,7 @@ def _classify_polymers(
             elif rn in STANDARD_NA or {"C4'", "C1'"}.issubset(names) or {"P", "O5'"}.issubset(names):
                 na_res.add(rk)
 
-    # Pass 2: propagate along same-chain covalent backbone bonds to absorb HETATM modified residues (PSU, MSE, SEP...)
+    # Pass 2: propagate along same-chain backbone bonds to absorb HETATM modified residues (PSU, MSE, SEP...) and caps
     changed = True
     while changed:
         changed = False
@@ -1240,20 +1410,19 @@ def _classify_polymers(
             if rk == external_key or rk in prot_res or rk in na_res or rk.res_name.upper() in WATER_NAMES:
                 continue
             rn = rk.res_name.upper()
-            nbs_same_chain = [nb for nb in res_adj.get(rk, set()) if nb.chain_id == rk.chain_id]
-            if not nbs_same_chain:
-                continue
+            pep_nbs = [nb for nb in pep_adj.get(rk, set()) if nb.chain_id == rk.chain_id]
+            na_nbs = [nb for nb in na_adj.get(rk, set()) if nb.chain_id == rk.chain_id]
             idxs = residue_to_indices[rk]
             names = {str(x).strip() for x in atoms.atom_name[idxs]}
-            if rn in POLYMER_CAP_NAMES and any(nb in prot_res for nb in nbs_same_chain):
+            if rn in POLYMER_CAP_NAMES and any(nb in prot_res for nb in pep_nbs):
                 cap_res.add(rk)
                 continue
-            if any(nb in prot_res for nb in nbs_same_chain) and (
+            if any(nb in prot_res for nb in pep_nbs) and (
                 rn in STANDARD_AA or rn in MODIFIED_AA_PARENT or {"N", "CA", "C"}.issubset(names)
             ):
                 prot_res.add(rk)
                 changed = True
-            elif any(nb in na_res for nb in nbs_same_chain) and (
+            elif any(nb in na_res for nb in na_nbs) and (
                 rn in STANDARD_NA or {"C4'", "C1'"}.issubset(names) or {"C3'", "O3'"}.issubset(names)
             ):
                 na_res.add(rk)
@@ -1314,7 +1483,11 @@ def load_structure(
     extra = ["occupancy", "b_factor", "charge", "atom_id"]
 
     if is_bcif:
-        raw_bytes = gzip.open(p, "rb").read() if p.suffix.lower() == ".gz" else p.read_bytes()
+        if p.suffix.lower() == ".gz":
+            with gzip.open(p, "rb") as fh:
+                raw_bytes = fh.read()
+        else:
+            raw_bytes = p.read_bytes()
         bf = pdbx_io.BinaryCIFFile.read(io.BytesIO(raw_bytes))
         cif_block = bf.block  # type: ignore[assignment]
         if assembly_id is not None:
@@ -1405,7 +1578,6 @@ def load_structure(
             load_warnings.append(f"Structure contains {zero_occ} zero-occupancy atom(s).")
 
     # Compute receptor CCD + polymer bonds BEFORE concatenating any external SDF/MOL ligand
-    # so PDB CCD entry 'LIG' can never inject phantom bonds into docked ligands.
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         ccd_bonds = struc.connect_via_residue_names(atoms, inter_residue=True)
@@ -1419,9 +1591,92 @@ def load_structure(
             & (atoms.hetero[raw_ccd[:, 0]] == atoms.hetero[raw_ccd[:, 1]])
         )
         dists = np.linalg.norm(atoms.coord[raw_ccd[:, 0]] - atoms.coord[raw_ccd[:, 1]], axis=1)
-        atoms.bonds = struc.BondList(len(atoms), raw_ccd[same_res | (dists <= 2.25)])
+        # Validate HETATM intra-residue CCD bonds too: if a custom PDB ligand collides with an unrelated CCD entry
+        # (e.g. Boltz/AF3/Vina ligand named 'LIG'), reject all CCD bonds for that mismatched HETATM residue!
+        bad_het_res: set[tuple[str, int, str]] = set()
+        for row_i in range(len(raw_ccd)):
+            if same_res[row_i] and bool(atoms.hetero[raw_ccd[row_i, 0]]) and float(dists[row_i]) > 2.35:
+                i0 = int(raw_ccd[row_i, 0])
+                bad_het_res.add(
+                    (str(atoms.chain_id[i0]).strip(), int(atoms.res_id[i0]), str(atoms.ins_code[i0]).strip())
+                )
+        keep_mask = (same_res & (dists <= 2.35)) | ((~same_res) & (dists <= 2.25))
+        if bad_het_res:
+            for row_i in range(len(raw_ccd)):
+                if keep_mask[row_i] and same_res[row_i] and bool(atoms.hetero[raw_ccd[row_i, 0]]):
+                    i0 = int(raw_ccd[row_i, 0])
+                    rkey = (str(atoms.chain_id[i0]).strip(), int(atoms.res_id[i0]), str(atoms.ins_code[i0]).strip())
+                    if rkey in bad_het_res:
+                        keep_mask[row_i] = False
+        atoms.bonds = struc.BondList(len(atoms), raw_ccd[keep_mask])
     else:
         atoms.bonds = ccd_bonds
+
+    # Resolve receptor LINK/SSBOND/CONECT/struct_conn BEFORE concatenating external ligand_file
+    # so receptor atom serials and altloc metadata stay scoped strictly to the receptor!
+    rec_atom_lookup: dict[tuple[str, int, str, str], int] = {}
+    for i in range(len(atoms)):
+        rec_atom_lookup.setdefault(
+            (
+                str(atoms.chain_id[i]).strip(),
+                int(atoms.res_id[i]),
+                str(atoms.ins_code[i]).strip(),
+                str(atoms.atom_name[i]).strip(),
+            ),
+            i,
+        )
+
+    explicit_links: list[ExplicitLink] = []
+    conect_pairs: list[tuple[int, int]] = []
+    if cif_block is not None:
+        explicit_links = _parse_cif_struct_conn(
+            cif_block,
+            atoms,
+            rec_atom_lookup,
+            use_author_fields=use_author_fields,
+            orig_to_copies=orig_to_copies,
+        )
+    elif pdb_text is not None:
+        explicit_links, conect_pairs = _parse_pdb_links_and_conect(
+            pdb_text, atoms, rec_atom_lookup, orig_to_copies=orig_to_copies
+        )
+
+    # Track existing typed edges so CONECT/LINK never overwrite CCD double/aromatic bond orders with SINGLE
+    existing_bond_pairs: set[tuple[int, int]] = set()
+    if atoms.bonds is not None:
+        for row in atoms.bonds.as_array():
+            a0, b0 = int(row[0]), int(row[1])
+            existing_bond_pairs.add((a0, b0) if a0 < b0 else (b0, a0))
+
+    rec_elems = np.char.upper(atoms.element.astype(str))
+    # Deduplicate explicit_links by (lo, hi) with precedence metalc > disulf > covale
+    link_prio = {"metalc": 3, "disulf": 2, "covale": 1}
+    best_link_by_pair: dict[tuple[int, int], ExplicitLink] = {}
+    for link in explicit_links:
+        lo, hi = (link.atom_i, link.atom_j) if link.atom_i < link.atom_j else (link.atom_j, link.atom_i)
+        prev = best_link_by_pair.get((lo, hi))
+        if prev is None or link_prio[link.conn_type] > link_prio[prev.conn_type]:
+            best_link_by_pair[(lo, hi)] = ExplicitLink(link.conn_type, lo, hi)
+
+    for lo, hi in conect_pairs:
+        if str(rec_elems[lo]) in METAL_ELEMENTS or str(rec_elems[hi]) in METAL_ELEMENTS:
+            prev = best_link_by_pair.get((lo, hi))
+            if prev is None or link_prio["metalc"] > link_prio[prev.conn_type]:
+                best_link_by_pair[(lo, hi)] = ExplicitLink("metalc", lo, hi)
+        elif (lo, hi) not in existing_bond_pairs:
+            atoms.bonds.add_bond(lo, hi, struc.BondType.SINGLE)
+            existing_bond_pairs.add((lo, hi))
+
+    explicit_links = list(best_link_by_pair.values())
+    explicit_metal_pairs: set[tuple[int, int]] = set()
+    for link in explicit_links:
+        lo, hi = link.atom_i, link.atom_j
+        if link.conn_type in ("covale", "disulf"):
+            if (lo, hi) not in existing_bond_pairs:
+                atoms.bonds.add_bond(lo, hi, struc.BondType.SINGLE)
+                existing_bond_pairs.add((lo, hi))
+        elif link.conn_type == "metalc":
+            explicit_metal_pairs.add((lo, hi))
 
     rdkit_mols: dict[ResidueKey, Chem.Mol] = {}
     external_ligand_key: ResidueKey | None = None
@@ -1454,56 +1709,22 @@ def load_structure(
     residue_keys: list[ResidueKey] = []
     residue_to_list: dict[ResidueKey, list[int]] = {}
     atom_to_residue: list[ResidueKey] = []
-    atom_lookup: dict[tuple[str, int, str, str], int] = {}
 
     for i in range(len(atoms)):
         ch = str(atoms.chain_id[i]).strip()
         rid = int(atoms.res_id[i])
         ic = str(atoms.ins_code[i]).strip()
         rn = str(atoms.res_name[i]).strip()
-        an = str(atoms.atom_name[i]).strip()
         rk = ResidueKey(ch, rid, ic, rn)
         if rk not in residue_to_list:
             residue_keys.append(rk)
             residue_to_list[rk] = []
         residue_to_list[rk].append(i)
         atom_to_residue.append(rk)
-        atom_lookup.setdefault((ch, rid, ic, an), i)
 
     residue_to_indices = {rk: np.asarray(idxs, dtype=np.int64) for rk, idxs in residue_to_list.items()}
 
-    explicit_links: list[ExplicitLink] = []
-    conect_pairs: list[tuple[int, int]] = []
-    if cif_block is not None:
-        explicit_links = _parse_cif_struct_conn(
-            cif_block,
-            atoms,
-            atom_lookup,
-            use_author_fields=use_author_fields,
-            orig_to_copies=orig_to_copies,
-        )
-    elif pdb_text is not None:
-        explicit_links, conect_pairs = _parse_pdb_links_and_conect(
-            pdb_text, atoms, atom_lookup, orig_to_copies=orig_to_copies
-        )
-
-    explicit_metal_pairs: set[tuple[int, int]] = set()
-    for link in explicit_links:
-        lo, hi = (link.atom_i, link.atom_j) if link.atom_i < link.atom_j else (link.atom_j, link.atom_i)
-        if link.conn_type in ("covale", "disulf"):
-            atoms.bonds.add_bond(lo, hi, struc.BondType.SINGLE)
-        elif link.conn_type == "metalc":
-            explicit_metal_pairs.add((lo, hi))
-
-    elems = np.char.upper(atoms.element.astype(str))
-    for lo, hi in conect_pairs:
-        if str(elems[lo]) in METAL_ELEMENTS or str(elems[hi]) in METAL_ELEMENTS:
-            explicit_metal_pairs.add((lo, hi))
-            explicit_links.append(ExplicitLink("metalc", lo, hi))
-        else:
-            atoms.bonds.add_bond(lo, hi, struc.BondType.SINGLE)
-
-    # Infer missing intra-residue bonds (non-CCD ligands) and inter-residue non-polymer bonds (glycans/peptides)
+    # Infer missing intra-residue bonds (non-CCD ligands), inter-residue non-polymer bonds, and cap bonds
     inferred_edges = _infer_missing_nonpoly_bonds(
         atoms, residue_keys, residue_to_indices, atom_to_residue, explicit_metal_pairs, external_ligand_key
     )
@@ -1788,7 +2009,8 @@ def parse_domain_spec(structure: LoadedStructure, spec: str) -> list[ResidueKey]
             hi_num, hi_ic = lo_num, lo_ic
 
         lo_key = (lo_num, lo_ic)
-        hi_key = (hi_num, hi_ic)
+        # When upper bound omits an insertion code (e.g. '99-100:A'), include 100, 100A, 100B
+        hi_key = (hi_num, hi_ic if hi_ic else "\uffff")
         for rk in structure.chain_residues(chain_part, polymer_only=True):
             rk_ord = (rk.res_id, rk.ins_code)
             if lo_key <= rk_ord <= hi_key and rk not in seen:
@@ -1812,14 +2034,25 @@ def build_rdkit_mol_for_residues(
     if len(heavy_idx) == 0:
         return None, {}
 
-    # Reuse external SDF RDKit mol if exact heavy-atom match (stripping isotopes like [2H] too)
+    # Reuse external SDF RDKit mol if exact heavy-atom match (still applying --smiles template if provided!)
     if heavy_idx_override is None and len(residues) == 1 and residues[0] in structure.rdkit_mols:
         mol = Chem.RemoveAllHs(structure.rdkit_mols[residues[0]], sanitize=False)
         if mol.GetNumAtoms() == len(heavy_idx):
-            try:
-                Chem.SanitizeMol(mol)
-            except Exception:
-                pass
+            if smiles:
+                tmpl = Chem.MolFromSmiles(smiles)
+                if tmpl is not None:
+                    try:
+                        from rdkit.Chem import AllChem
+
+                        with BlockLogs():
+                            mol = AllChem.AssignBondOrdersFromTemplate(tmpl, mol)
+                    except Exception as exc:
+                        logger.debug("AssignBondOrdersFromTemplate failed on external mol for %s: %s", smiles, exc)
+            with BlockLogs():
+                try:
+                    Chem.SanitizeMol(mol)
+                except Exception:
+                    pass
             return mol, {i: int(heavy_idx[i]) for i in range(len(heavy_idx))}
 
     rw = Chem.RWMol()

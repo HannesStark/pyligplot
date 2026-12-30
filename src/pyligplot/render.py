@@ -534,45 +534,47 @@ def render_svg(scene: Scene2D, *, theme: ThemeName | Theme = "modern", scale: fl
         )
     lines.append("  </g>")
 
-    # 9. Symbol legend / key (wraps dynamically within w_px with zero clipping)
+    # 9. Symbol legend / key (wraps consistently with Scene2D.normalize_bounds across any scale)
     if scene.show_legend:
         items = _legend_items(scene, th)
-        cols = max(1, min(len(items), int((w_px - 36.0) // (4.6 * scale))))
+        cols = max(1, min(len(items), int((scene.width - 1.2) // 5.2)))
         n_rows_leg = max(1, math.ceil(len(items) / cols))
-        row_step = 24.0
-        ly_base = h_px - (n_rows_leg * row_step + 14.0)
-        col_w = (w_px - 36.0) / cols
+        row_step = 0.92 * scale
+        ly_base = h_px - (n_rows_leg * row_step + 0.45 * scale)
+        col_w = (w_px - 1.2 * scale) / cols
+        leg_fs = min(9.2, max(5.2, 0.30 * scale))
+        sym_len = min(22.0, 0.72 * scale)
 
         lines.append('  <g id="legend">')
         lines.append(
-            f'    <line x1="18" y1="{ly_base - 14:.1f}" x2="{w_px - 18:.1f}" y2="{ly_base - 14:.1f}" '
+            f'    <line x1="{0.6 * scale:.1f}" y1="{ly_base - 0.48 * scale:.1f}" x2="{w_px - 0.6 * scale:.1f}" y2="{ly_base - 0.48 * scale:.1f}" '
             f'stroke="#CBD5E1" stroke-width="1.0"/>'
         )
         for idx, (sym, col, caption) in enumerate(items):
             r_i, c_i = divmod(idx, cols)
-            x0 = 22.0 + c_i * col_w
-            y0 = ly_base + 4.0 + r_i * row_step
+            x0 = 0.7 * scale + c_i * col_w
+            y0 = ly_base + 0.12 * scale + r_i * row_step
             if sym == "bond":
-                lines.append(f'    <line x1="{x0:.1f}" y1="{y0:.1f}" x2="{x0 + 22:.1f}" y2="{y0:.1f}" stroke="{col}" stroke-width="3.2" stroke-linecap="round"/>')
-                lines.append(f'    <circle cx="{x0:.1f}" cy="{y0:.1f}" r="3.6" fill="{th.element_colors["N"]}" stroke="#111" stroke-width="0.6"/>')
-                lines.append(f'    <circle cx="{x0 + 22:.1f}" cy="{y0:.1f}" r="3.6" fill="{th.element_colors["C"]}" stroke="#111" stroke-width="0.6"/>')
-            elif sym == "hbond":
-                lines.append(f'    <line x1="{x0:.1f}" y1="{y0:.1f}" x2="{x0 + 22:.1f}" y2="{y0:.1f}" stroke="{col}" stroke-width="2.0" stroke-dasharray="4,3"/>')
+                lines.append(f'    <line x1="{x0:.1f}" y1="{y0:.1f}" x2="{x0 + sym_len:.1f}" y2="{y0:.1f}" stroke="{col}" stroke-width="3.0" stroke-linecap="round"/>')
                 lines.append(f'    <circle cx="{x0:.1f}" cy="{y0:.1f}" r="3.4" fill="{th.element_colors["N"]}" stroke="#111" stroke-width="0.6"/>')
-                lines.append(f'    <circle cx="{x0 + 22:.1f}" cy="{y0:.1f}" r="3.4" fill="{th.element_colors["O"]}" stroke="#111" stroke-width="0.6"/>')
+                lines.append(f'    <circle cx="{x0 + sym_len:.1f}" cy="{y0:.1f}" r="3.4" fill="{th.element_colors["C"]}" stroke="#111" stroke-width="0.6"/>')
+            elif sym == "hbond":
+                lines.append(f'    <line x1="{x0:.1f}" y1="{y0:.1f}" x2="{x0 + sym_len:.1f}" y2="{y0:.1f}" stroke="{col}" stroke-width="2.0" stroke-dasharray="4,3"/>')
+                lines.append(f'    <circle cx="{x0:.1f}" cy="{y0:.1f}" r="3.2" fill="{th.element_colors["N"]}" stroke="#111" stroke-width="0.6"/>')
+                lines.append(f'    <circle cx="{x0 + sym_len:.1f}" cy="{y0:.1f}" r="3.2" fill="{th.element_colors["O"]}" stroke="#111" stroke-width="0.6"/>')
             elif sym == "metal":
-                lines.append(f'    <line x1="{x0:.1f}" y1="{y0:.1f}" x2="{x0 + 22:.1f}" y2="{y0:.1f}" stroke="{col}" stroke-width="2.0" stroke-dasharray="2,3"/>')
-                lines.append(f'    <circle cx="{x0 + 11:.1f}" cy="{y0:.1f}" r="4.0" fill="{th.element_colors["METAL"]}" stroke="#111" stroke-width="0.6"/>')
+                lines.append(f'    <line x1="{x0:.1f}" y1="{y0:.1f}" x2="{x0 + sym_len:.1f}" y2="{y0:.1f}" stroke="{col}" stroke-width="2.0" stroke-dasharray="2,3"/>')
+                lines.append(f'    <circle cx="{x0 + sym_len * 0.5:.1f}" cy="{y0:.1f}" r="3.8" fill="{th.element_colors["METAL"]}" stroke="#111" stroke-width="0.6"/>')
             elif sym == "arc":
-                lines.append(f'    <path d="M {x0 + 2:.1f},{y0 + 3:.1f} Q {x0 + 11:.1f},{y0 - 6:.1f} {x0 + 20:.1f},{y0 + 3:.1f}" fill="none" stroke="{col}" stroke-width="1.8"/>')
+                lines.append(f'    <path d="M {x0 + 2:.1f},{y0 + 3:.1f} Q {x0 + sym_len * 0.5:.1f},{y0 - 6:.1f} {x0 + sym_len - 2:.1f},{y0 + 3:.1f}" fill="none" stroke="{col}" stroke-width="1.8"/>')
                 for k in range(5):
-                    ax = x0 + 4 + k * 3.5
+                    ax = x0 + 3.5 + k * ((sym_len - 7.0) / 4.0)
                     lines.append(f'    <line x1="{ax:.1f}" y1="{y0 - 1:.1f}" x2="{ax:.1f}" y2="{y0 - 6:.1f}" stroke="{col}" stroke-width="1.1"/>')
             elif sym == "sasa":
-                lines.append(f'    <circle cx="{x0 + 11:.1f}" cy="{y0:.1f}" r="6.5" fill="{col}" fill-opacity="0.45"/>')
-                lines.append(f'    <circle cx="{x0 + 11:.1f}" cy="{y0:.1f}" r="3.2" fill="{th.element_colors["C"]}"/>')
+                lines.append(f'    <circle cx="{x0 + sym_len * 0.5:.1f}" cy="{y0:.1f}" r="6.0" fill="{col}" fill-opacity="0.45"/>')
+                lines.append(f'    <circle cx="{x0 + sym_len * 0.5:.1f}" cy="{y0:.1f}" r="3.0" fill="{th.element_colors["C"]}"/>')
             lines.append(
-                f'    <text x="{x0 + 28:.1f}" y="{y0 + 3.2:.1f}" font-family="{th.font_svg}" font-size="9.2" fill="#1E293B">{xml_escape(caption)}</text>'
+                f'    <text x="{x0 + sym_len + 6.0:.1f}" y="{y0 + leg_fs * 0.35:.1f}" font-family="{th.font_svg}" font-size="{leg_fs:.1f}" fill="#1E293B">{xml_escape(caption)}</text>'
             )
         lines.append("  </g>")
 
@@ -596,11 +598,19 @@ def _ps_escape(text: str) -> str:
     return clean.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
 
 
-def render_postscript(scene: Scene2D, *, theme: ThemeName | Theme = "modern", scale: float = 24.0) -> str:
-    """Render a Scene2D directly to DSC-compliant Level-2 PostScript (.ps)."""
+def render_postscript(
+    scene: Scene2D,
+    *,
+    theme: ThemeName | Theme = "modern",
+    scale: float = 24.0,
+    eps: bool = False,
+) -> str:
+    """Render a Scene2D to DSC Level-2 PostScript (.ps, with PageSize) or EPSF-3.0 (.eps)."""
     th = get_theme(theme)
     w_pt = max(120.0, scene.width * scale)
     h_pt = max(120.0, scene.height * scale)
+    w_bb = int(math.ceil(w_pt))
+    h_bb = int(math.ceil(h_pt))
 
     def px(x: float) -> float:
         return (x - scene.xmin) * scale
@@ -612,11 +622,12 @@ def render_postscript(scene: Scene2D, *, theme: ThemeName | Theme = "modern", sc
         r, g, b = _hex_to_rgb01(hex_col)
         return f"{r:.3f} {g:.3f} {b:.3f} setrgbcolor"
 
+    header_magic = "%!PS-Adobe-3.0 EPSF-3.0" if eps else "%!PS-Adobe-3.0"
     out: list[str] = [
-        "%!PS-Adobe-3.0",
+        header_magic,
         "%%Creator: pyligplot",
         f"%%Title: {_ps_single_line(scene.title)}",
-        f"%%BoundingBox: 0 0 {int(math.ceil(w_pt))} {int(math.ceil(h_pt))}",
+        f"%%BoundingBox: 0 0 {w_bb} {h_bb}",
         "%%Pages: 1",
         "%%EndComments",
         "%%BeginProlog",
@@ -626,10 +637,22 @@ def render_postscript(scene: Scene2D, *, theme: ThemeName | Theme = "modern", sc
         "/CT { dup stringwidth pop -2 div 0 rmoveto show } bind def",
         "/RT { dup stringwidth pop neg 0 rmoveto show } bind def",
         "%%EndProlog",
-        "%%Page: 1 1",
-        "1 setlinecap 1 setlinejoin",
-        f"{rgb_cmd(th.background)} 0 0 {w_pt:.2f} {h_pt:.2f} rectfill",
     ]
+    if not eps:
+        out.extend(
+            [
+                "%%BeginSetup",
+                f"<< /PageSize [{w_bb} {h_bb}] >> setpagedevice",
+                "%%EndSetup",
+                "%%Page: 1 1",
+            ]
+        )
+    out.extend(
+        [
+            "1 setlinecap 1 setlinejoin",
+            f"{rgb_cmd(th.background)} 0 0 {w_pt:.2f} {h_pt:.2f} rectfill",
+        ]
+    )
 
     # 1. Optional SASA shading halos
     if scene.sasa_halos:
@@ -743,39 +766,49 @@ def render_postscript(scene: Scene2D, *, theme: ThemeName | Theme = "modern", sc
             f"{w_pt * 0.5:.2f} {h_pt - 18:.2f} moveto ({_ps_escape(scene.title)}) CT"
         )
 
-    # 9. Legend (multi-row wrapped strictly inside BoundingBox, with all active interaction types)
+    # 9. Legend (multi-row wrapped strictly inside BoundingBox, consistent with Scene2D.normalize_bounds)
     if scene.show_legend:
         items = _legend_items(scene, th)
-        cols = max(1, min(len(items), int((w_pt - 28.0) // (4.6 * scale))))
+        cols = max(1, min(len(items), int((scene.width - 1.2) // 5.2)))
         n_rows_leg = max(1, math.ceil(len(items) / cols))
-        row_step = 18.0
-        div_y_pt = n_rows_leg * row_step + 18.0
-        col_w = (w_pt - 28.0) / cols
-        out.append(f"0.80 0.84 0.88 setrgbcolor 0.8 setlinewidth {w_pt - 14:.1f} {div_y_pt:.1f} 14 {div_y_pt:.1f} L")
+        row_step = 0.90 * scale
+        div_y_pt = n_rows_leg * row_step + 0.75 * scale
+        col_w = (w_pt - 1.2 * scale) / cols
+        leg_fs = min(7.5, max(4.2, 0.30 * scale))
+        sym_len = min(16.0, 0.68 * scale)
+        out.append(f"0.80 0.84 0.88 setrgbcolor 0.8 setlinewidth {w_pt - 0.6 * scale:.1f} {div_y_pt:.1f} {0.6 * scale:.1f} {div_y_pt:.1f} L")
 
         for idx, (sym, col, cap) in enumerate(items):
             r_i, c_i = divmod(idx, cols)
-            x0 = 16.0 + c_i * col_w
-            y0 = div_y_pt - 14.0 - r_i * row_step
+            x0 = 0.7 * scale + c_i * col_w
+            y0 = div_y_pt - 0.56 * scale - r_i * row_step
             if sym == "bond":
-                out.append(f"gsave {rgb_cmd(col)} 2.2 setlinewidth {x0 + 16:.1f} {y0:.1f} {x0:.1f} {y0:.1f} L grestore")
+                out.append(f"gsave {rgb_cmd(col)} 2.0 setlinewidth {x0 + sym_len:.1f} {y0:.1f} {x0:.1f} {y0:.1f} L grestore")
             elif sym == "hbond":
-                out.append(f"gsave {rgb_cmd(col)} 1.6 setlinewidth [3 2] 0 setdash {x0 + 16:.1f} {y0:.1f} {x0:.1f} {y0:.1f} L grestore")
+                out.append(f"gsave {rgb_cmd(col)} 1.5 setlinewidth [3 2] 0 setdash {x0 + sym_len:.1f} {y0:.1f} {x0:.1f} {y0:.1f} L grestore")
             elif sym == "metal":
-                out.append(f"gsave {rgb_cmd(col)} 1.6 setlinewidth [1.5 2] 0 setdash {x0 + 16:.1f} {y0:.1f} {x0:.1f} {y0:.1f} L grestore")
-                out.append(f"{rgb_cmd(th.element_colors['METAL'])} {x0 + 8:.1f} {y0:.1f} 3.0 C")
+                out.append(f"gsave {rgb_cmd(col)} 1.5 setlinewidth [1.5 2] 0 setdash {x0 + sym_len:.1f} {y0:.1f} {x0:.1f} {y0:.1f} L grestore")
+                out.append(f"{rgb_cmd(th.element_colors['METAL'])} {x0 + sym_len * 0.5:.1f} {y0:.1f} 2.8 C")
             elif sym == "arc":
-                out.append(f"gsave {rgb_cmd(col)} 1.4 setlinewidth newpath {x0 + 8:.1f} {y0 - 3:.1f} 5.5 25 155 arc stroke grestore")
+                acx, acy, ar = x0 + sym_len * 0.5, y0 - 2.6, min(5.0, sym_len * 0.32)
+                out.append(f"gsave {rgb_cmd(col)} 1.3 setlinewidth newpath {acx:.1f} {acy:.1f} {ar:.1f} 25 155 arc stroke 0.9 setlinewidth")
+                for k in range(5):
+                    ang = math.radians(35 + k * 27.5)
+                    sx0, sy0 = acx + ar * math.cos(ang), acy + ar * math.sin(ang)
+                    sx1, sy1 = acx + (ar + 2.8) * math.cos(ang), acy + (ar + 2.8) * math.sin(ang)
+                    out.append(f"{sx1:.1f} {sy1:.1f} {sx0:.1f} {sy0:.1f} L")
+                out.append("grestore")
             elif sym == "sasa":
                 sr, sg, sb = _hex_to_rgb01(col)
-                out.append(f"{1.0 - 0.45 * (1.0 - sr):.3f} {1.0 - 0.45 * (1.0 - sg):.3f} {1.0 - 0.45 * (1.0 - sb):.3f} setrgbcolor {x0 + 8:.1f} {y0:.1f} 5.2 C")
-                out.append(f"{rgb_cmd(th.element_colors['C'])} {x0 + 8:.1f} {y0:.1f} 2.4 C")
+                out.append(f"{1.0 - 0.45 * (1.0 - sr):.3f} {1.0 - 0.45 * (1.0 - sg):.3f} {1.0 - 0.45 * (1.0 - sb):.3f} setrgbcolor {x0 + sym_len * 0.5:.1f} {y0:.1f} 4.8 C")
+                out.append(f"{rgb_cmd(th.element_colors['C'])} {x0 + sym_len * 0.5:.1f} {y0:.1f} 2.2 C")
             out.append(
-                f"0.12 0.16 0.23 setrgbcolor /{th.font_ps} findfont 7.5 scalefont setfont "
-                f"{x0 + 21:.1f} {y0 - 2.4:.1f} moveto ({_ps_escape(cap)}) show"
+                f"0.12 0.16 0.23 setrgbcolor /{th.font_ps} findfont {leg_fs:.1f} scalefont setfont "
+                f"{x0 + sym_len + 4.5:.1f} {y0 - leg_fs * 0.32:.1f} moveto ({_ps_escape(cap)}) show"
             )
 
-    out.append("showpage")
+    if not eps:
+        out.append("showpage")
     out.append("%%EOF")
     return "\n".join(out) + "\n"
 
@@ -954,18 +987,19 @@ def render_matplotlib(
     # 9. Legend bar at bottom (multi-row wrapped cleanly to match normalize_bounds)
     if scene.show_legend:
         leg_items = _legend_items(scene, th)
-        cols = max(1, min(len(leg_items), int((scene.width - 1.2) // 4.6)))
+        cols = max(1, min(len(leg_items), int((scene.width - 1.2) // 5.2)))
         n_rows_leg = max(1, math.ceil(len(leg_items) / cols))
-        row_h = 0.85
+        row_h = 0.92
         top_div_y = scene.ymin + 0.85 + n_rows_leg * row_h
         ax.plot([scene.xmin + 0.6, scene.xmax - 0.6], [top_div_y, top_div_y], color="#CBD5E1", lw=0.8, zorder=2)
 
         span_x = (scene.xmax - scene.xmin) - 1.4
         step_x = span_x / cols
+        leg_fs = min(7.2 * font_scale, max(3.6, step_x * 1.15 * font_scale))
         for idx, (sym, col, cap) in enumerate(leg_items):
             r_i, c_i = divmod(idx, cols)
             x0 = scene.xmin + 0.8 + c_i * step_x
-            ly = top_div_y - 0.50 - r_i * row_h
+            ly = top_div_y - 0.52 - r_i * row_h
             if sym == "bond":
                 ax.plot([x0, x0 + 0.72], [ly, ly], color=col, lw=2.4 * max(0.7, font_scale), solid_capstyle="round", zorder=5)
                 ax.add_patch(Circle((x0, ly), 0.13, facecolor=th.element_colors["N"], edgecolor="#111", lw=0.5, zorder=6))
@@ -991,7 +1025,7 @@ def render_matplotlib(
                 ly,
                 cap,
                 color="#1E293B",
-                fontsize=max(4.8, 7.2 * font_scale),
+                fontsize=leg_fs,
                 fontfamily=th.font_mpl,
                 ha="left",
                 va="center",
@@ -1022,7 +1056,7 @@ def save_scene(
     if ext == ".svg":
         out.write_text(render_svg(scene, theme=theme), encoding="utf-8")
     elif ext in (".ps", ".eps"):
-        out.write_text(render_postscript(scene, theme=theme), encoding="utf-8")
+        out.write_text(render_postscript(scene, theme=theme, eps=(ext == ".eps")), encoding="utf-8")
     elif ext in (".png", ".pdf"):
         render_matplotlib(scene, out, theme=theme, dpi=dpi)
     else:
