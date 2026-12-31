@@ -181,6 +181,13 @@ function populateStructureControls(info) {
 
 async function loadStructureBytes(filename, uint8Bytes, autoRunSpec = null) {
   showError("");
+  // Clear any docked pose from a previous structure so it never silently overrides the new file
+  state.ligFileBytes = null;
+  state.ligFileName = null;
+  $("ligFileInput").value = "";
+  $("ligFileName").textContent = "None (.sdf, .mol, .mol2, .pdb)";
+  $("clearLigFileBtn").classList.add("hidden");
+  $("smilesInput").value = "";
   state.fileBytes = uint8Bytes;
   state.fileName = filename;
   $("fileLoadedName").textContent = `${filename} (${(uint8Bytes.byteLength / 1024).toFixed(1)} KB)`;

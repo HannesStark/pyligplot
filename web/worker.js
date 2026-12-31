@@ -262,6 +262,16 @@ def _web_render(req_json: str) -> str:
     )
 
     if mode == "ligplot":
+        if lig_file is not None:
+            lp = Path(lig_file)
+            if lp.suffix.lower() in (".cif", ".mmcif", ".pdb", ".ent"):
+                chk = load_structure(lp, compute_sasa=False)
+                if len(chk.atoms) > 250 or len(chk.polymer_chains) > 0:
+                    raise ValueError(
+                        f"{lp.name.removeprefix('lig_')} contains {len(chk.atoms)} atoms "
+                        f"({len(chk.polymer_chains)} polymer chain(s)) and looks like a full macromolecular "
+                        "structure. Upload it in the top Structure box instead of Separate docked ligand file."
+                    )
         res = ligplot(
             path_str,
             ligand=(req.get("ligand") or None),

@@ -28,8 +28,8 @@
       <section class="section">
         <div class="section-label">Structure</div>
         <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Upload structure file">
-          <div class="dropzone-title">Drop .cif or .pdb file, or click to upload</div>
-          <div class="dropzone-hint">.cif · .cif.gz · .pdb · .pdb.gz</div>
+          <div class="dropzone-title">Upload .cif or .pdb structure</div>
+          <div class="dropzone-hint">Drop here or click &middot; .cif .cif.gz .pdb .pdb.gz</div>
           <div class="file-loaded hidden" id="fileLoadedName"></div>
           <input type="file" id="structureInput" class="hidden" accept=".cif,.mmcif,.pdb,.ent,.gz">
         </div>
@@ -72,21 +72,6 @@
           <input type="checkbox" id="showBuffersCheck">
           <span>List buffer ions &amp; solvents</span>
         </label>
-
-        <div class="field">
-          <label>External docked ligand (optional)</label>
-          <div class="file-btn-wrap">
-            <button type="button" class="btn btn-sm" id="ligFileBtn">Choose file</button>
-            <span class="file-name-inline" id="ligFileName">None (.sdf, .mol, .mol2, .pdb)</span>
-            <button type="button" class="btn btn-sm hidden" id="clearLigFileBtn">&times;</button>
-            <input type="file" id="ligFileInput" class="hidden" accept=".sdf,.mol,.mol2,.pdb,.cif">
-          </div>
-        </div>
-
-        <div class="field">
-          <label for="smilesInput">Ligand SMILES (optional bond orders)</label>
-          <input type="text" id="smilesInput" class="mono" placeholder="e.g. c1ccccc1O" autocomplete="off">
-        </div>
 
         <label class="check-row">
           <input type="checkbox" id="sasaCheck">
@@ -258,6 +243,21 @@
           <div class="field">
             <label for="titleInput">Custom title</label>
             <input type="text" id="titleInput" placeholder="Auto">
+          </div>
+
+          <div class="field">
+            <label>Separate docked ligand file (LIGPLOT)</label>
+            <div class="file-btn-wrap">
+              <button type="button" class="btn btn-sm" id="ligFileBtn">Choose pose</button>
+              <span class="file-name-inline" id="ligFileName">None (.sdf, .mol, .mol2, .pdb)</span>
+              <button type="button" class="btn btn-sm hidden" id="clearLigFileBtn">&times;</button>
+              <input type="file" id="ligFileInput" class="hidden" accept=".sdf,.mol,.mol2,.pdb">
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="smilesInput">Ligand SMILES override (LIGPLOT)</label>
+            <input type="text" id="smilesInput" class="mono" placeholder="e.g. c1ccccc1O" autocomplete="off">
           </div>
 
           <label class="check-row">

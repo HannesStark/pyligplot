@@ -177,6 +177,56 @@ _AA3_TO_1: dict[str, str] = {
 }
 
 
+def _is_js_empty(obj: Any) -> bool:
+    """Return True for Python None, Pyodide JsNull / JsUndefined, or falsy JS nullish proxies."""
+    if obj is None:
+        return True
+    if type(obj).__name__ in ("JsNull", "JsUndefined"):
+        return True
+    try:
+        return not bool(obj)
+    except Exception:
+        return False
+
+
+def _js_get_mol(text: str, opts: str | None = None) -> Any | None:
+    """Safely call RDKit.js get_mol(), normalizing JsNull/JsUndefined/invalid handles to None."""
+    if _is_js_empty(_RDKIT_JS) or not text:
+        return None
+    try:
+        jm = _RDKIT_JS.get_mol(text, opts) if opts is not None else _RDKIT_JS.get_mol(text)
+    except Exception:
+        return None
+    if _is_js_empty(jm):
+        return None
+    try:
+        if not jm.is_valid():
+            jm.delete()
+            return None
+    except Exception:
+        return None
+    return jm
+
+
+def _js_get_qmol(smarts: str) -> Any | None:
+    """Safely call RDKit.js get_qmol(), normalizing JsNull/JsUndefined to None."""
+    if _is_js_empty(_RDKIT_JS) or not smarts:
+        return None
+    try:
+        qm = _RDKIT_JS.get_qmol(smarts)
+    except Exception:
+        return None
+    if _is_js_empty(qm):
+        return None
+    try:
+        if not qm.is_valid():
+            qm.delete()
+            return None
+    except Exception:
+        return None
+    return qm
+
+
 def configure_web_runtime(
     *,
     rdkit_js: Any = None,
@@ -185,12 +235,12 @@ def configure_web_runtime(
 ) -> None:
     """Configure JS RDKit.js module handle, built-in CCD dictionary, and optional CCD fetcher."""
     global _RDKIT_JS, _CCD_FETCH_HOOK
-    if rdkit_js is not None:
+    if not _is_js_empty(rdkit_js):
         _RDKIT_JS = rdkit_js
     if ccd_builtin:
         for k, v in ccd_builtin.items():
             _CCD_CACHE[k.upper()] = v
-    if ccd_fetch_hook is not None:
+    if not _is_js_empty(ccd_fetch_hook):
         _CCD_FETCH_HOOK = ccd_fetch_hook
 
 
@@ -1091,7 +1141,7 @@ def _get_ccd_entry(res_name: str) -> dict[str, Any] | None:
     if _CCD_FETCH_HOOK is not None:
         try:
             cif_txt = _CCD_FETCH_HOOK(rn)
-            if cif_txt:
+            if not _is_js_empty(cif_txt):
                 register_ccd_cif(rn, str(cif_txt))
                 if rn in _CCD_CACHE:
                     return _CCD_CACHE[rn]
@@ -1768,17 +1818,15 @@ class RDMol:
         return self._conformers[int(idx)]
 
     def _sync_from_rdkit_js(self, *, sanitize: bool = True) -> bool:
-        if _RDKIT_JS is None or self.GetNumAtoms() == 0:
+        if _is_js_empty(_RDKIT_JS) or self.GetNumAtoms() == 0 or self.GetNumAtoms() > 300:
             self._estimate_implicit_hs_fallback()
             return True
         v3k = _mol_to_v3k(self)
         opts = json.dumps({"removeHs": False, "sanitize": sanitize})
-        jm = _RDKIT_JS.get_mol(v3k, opts)
+        jm = _js_get_mol(v3k, opts)
         if jm is None:
             return False
         try:
-            if not jm.is_valid():
-                return False
             data = json.loads(jm.get_json())
             mdata = data["molecules"][0]
             atoms_j = mdata.get("atoms", [])
@@ -1839,25 +1887,23 @@ class RDMol:
     def GetSubstructMatches(self, query: RDMol) -> tuple[tuple[int, ...], ...]:
         if query is None or query._smarts is None:
             return ()
-        if _RDKIT_JS is None:
+        if _is_js_empty(_RDKIT_JS) or self.GetNumAtoms() == 0 or self.GetNumAtoms() > 300:
             return ()
         v3k = _mol_to_v3k(self)
-        jm = _RDKIT_JS.get_mol(v3k, json.dumps({"removeHs": False, "sanitize": True}))
-        if jm is None or not jm.is_valid():
-            if jm is not None:
-                jm.delete()
-            jm = _RDKIT_JS.get_mol(v3k, json.dumps({"removeHs": False, "sanitize": False}))
+        jm = _js_get_mol(v3k, json.dumps({"removeHs": False, "sanitize": True}))
+        if jm is None:
+            jm = _js_get_mol(v3k, json.dumps({"removeHs": False, "sanitize": False}))
         if jm is None:
             return ()
-        qm = _RDKIT_JS.get_qmol(query._smarts)
+        qm = _js_get_qmol(query._smarts)
         if qm is None:
             jm.delete()
             return ()
         try:
             raw = jm.get_substruct_matches(qm)
-            if not raw:
+            if _is_js_empty(raw):
                 return ()
-            parsed = json.loads(raw)
+            parsed = json.loads(str(raw))
             if isinstance(parsed, dict):
                 return (tuple(parsed.get("atoms", ())),) if parsed.get("atoms") else ()
             return tuple(tuple(m["atoms"]) for m in parsed if m.get("atoms"))
@@ -1880,14 +1926,12 @@ class RWMol(RDMol):
 
 
 def _rd_mol_from_smiles(smiles: str) -> RDMol | None:
-    if not smiles or _RDKIT_JS is None:
+    if not smiles:
         return None
-    jm = _RDKIT_JS.get_mol(smiles)
+    jm = _js_get_mol(smiles)
     if jm is None:
         return None
     try:
-        if not jm.is_valid():
-            return None
         return _mol_from_rdkit_json(jm)
     finally:
         jm.delete()
@@ -1907,19 +1951,16 @@ def _rd_sd_mol_supplier(
     txt = Path(path).read_text(encoding="utf-8", errors="replace")
     blocks = [b.strip() for b in txt.split("$$$$") if b.strip()]
     out: list[RDMol | None] = []
-    if _RDKIT_JS is None:
+    if _is_js_empty(_RDKIT_JS):
         return out
     opts = json.dumps({"removeHs": removeHs, "sanitize": sanitize})
     for blk in blocks:
-        jm = _RDKIT_JS.get_mol(blk + "\n", opts)
+        jm = _js_get_mol(blk + "\n", opts)
         if jm is None:
             out.append(None)
             continue
         try:
-            if not jm.is_valid():
-                out.append(None)
-            else:
-                out.append(_mol_from_rdkit_json(jm))
+            out.append(_mol_from_rdkit_json(jm))
         finally:
             jm.delete()
     return out
@@ -2092,19 +2133,17 @@ def _rd_assign_bond_orders_from_template(template: RDMol, mol: RDMol) -> RDMol:
 
 
 def _rd_coordgen_add_coords(mol: RDMol, *, use_coordgen: bool = True) -> None:
-    if _RDKIT_JS is None or mol.GetNumAtoms() == 0:
+    if _is_js_empty(_RDKIT_JS) or mol.GetNumAtoms() == 0 or mol.GetNumAtoms() > 300:
         raise RuntimeError("RDKit.js unavailable for 2D CoordGen")
     v3k = _mol_to_v3k(mol)
-    jm = _RDKIT_JS.get_mol(v3k, json.dumps({"removeHs": False, "sanitize": True}))
-    if jm is None or not jm.is_valid():
-        if jm is not None:
-            jm.delete()
-        jm = _RDKIT_JS.get_mol(v3k, json.dumps({"removeHs": False, "sanitize": False}))
+    jm = _js_get_mol(v3k, json.dumps({"removeHs": False, "sanitize": True}))
+    if jm is None:
+        jm = _js_get_mol(v3k, json.dumps({"removeHs": False, "sanitize": False}))
     if jm is None:
         raise RuntimeError("RDKit.js could not parse molecule for 2D coordinates")
     try:
         jm.set_new_coords(bool(use_coordgen))
-        mb = jm.get_v3Kmolblock()
+        mb = str(jm.get_v3Kmolblock())
         pts = _parse_molblock_coords(mb, mol.GetNumAtoms())
         if pts is None or not np.all(np.isfinite(pts)):
             raise RuntimeError("RDKit.js returned invalid 2D coordinates")
